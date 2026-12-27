@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ExamSelectionModal } from './ExamSelectionModal';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../../firebase/adminService';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 export const ProfileScreen: React.FC = () => {
   const {
@@ -147,6 +148,8 @@ export const ProfileScreen: React.FC = () => {
               </button>
             )}
           </div>
+
+          <PWAInstallButton />
         </div>
 
         {/* Right Column: Admin Panel + Settings */}

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { apiUrl } from '../../utils/apiBase';
 import {
   ExamType,
   ManagedCourse,
@@ -139,7 +140,7 @@ export const PdfToTestConverter: React.FC<PdfToTestConverterProps> = ({
       const safePos = Number.isFinite(defaultPosMarks) ? Math.max(0, Math.min(20, defaultPosMarks)) : 4;
       const safeNeg = Number.isFinite(defaultNegMarks) ? Math.max(0, Math.min(10, defaultNegMarks)) : 1;
 
-      const res = await fetch('/api/parse-test-pdf', {
+      const res = await fetch(apiUrl('/api/parse-test-pdf'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,

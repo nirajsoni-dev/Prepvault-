@@ -1,12 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
-import { CourseChapter, CourseItem, ManagedCourse, SubjectType } from '../../types';
-import { fetchCourseChapters, fetchCourseItems, isSafeHttpUrl } from '../../firebase/adminService';
+import { BatchNotice, CourseChapter, CourseItem, ManagedCourse } from '../../types';
+import {
+  fetchBatchNotices,
+  fetchCourseChapters,
+  isSafeHttpUrl,
+  subscribeCourseItems,
+} from '../../firebase/adminService';
+import {
+  formatCourseExamsLabel,
+  getCourseExamIds,
+  getCourseSubjectLabel,
+  getCourseSubjects,
+} from '../../utils/courseMeta';
+import { formatScheduledDate, getSafeVideoEmbed } from '../../utils/lectureVideo';
+import { LecturePlayerModal } from '../course/LecturePlayerModal';
+import { CheckoutConfirmPayload, CourseCheckoutModal } from '../course/CourseCheckoutModal';
 import {
   ArrowLeft,
   Bell,
   BookOpen,
+  CalendarClock,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -18,6 +32,7 @@ import {
   HelpCircle,
   Layers,
   Play,
+  Radio,
   RotateCcw,
   Video,
   XCircle,
@@ -35,56 +50,16 @@ const COURSE_TYPE_LABEL: Record<ManagedCourse['courseType'], string> = {
   other: 'Program',
 };
 
-const SUBJECT_LABELS: Record<SubjectType, string> = {
-  physics: 'Physics',
-  chemistry: 'Chemistry',
-  mathematics: 'Mathematics',
-  biology: 'Biology',
-  english: 'English',
-  reasoning: 'Reasoning',
-  'general-awareness': 'General Awareness',
-};
+const WATCHED_STORAGE_KEY = 'prepvault_watched_lectures';
 
-function getSafeVideoEmbed(raw?: string): { kind: 'iframe' | 'video' | 'none'; src: string } {
-  if (!raw || !isSafeHttpUrl(raw)) return { kind: 'none', src: '' };
+function readWatchedLectureIds(): string[] {
   try {
-    const parsed = new URL(raw.trim());
-    const host = parsed.hostname.toLowerCase();
-
-    // Direct video files
-    if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(parsed.pathname)) {
-      return { kind: 'video', src: parsed.toString() };
-    }
-
-    // YouTube
-    if (host.includes('youtube.com')) {
-      const v = parsed.searchParams.get('v');
-      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
-        return { kind: 'iframe', src: `https://www.youtube.com/embed/${v}` };
-      }
-      const match = parsed.pathname.match(/^\/(?:embed|shorts|live)\/([a-zA-Z0-9_-]{6,20})/);
-      if (match) {
-        return { kind: 'iframe', src: `https://www.youtube.com/embed/${match[1]}` };
-      }
-    }
-    if (host === 'youtu.be') {
-      const id = parsed.pathname.replace(/^\//, '').split('/')[0];
-      if (/^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
-        return { kind: 'iframe', src: `https://www.youtube.com/embed/${id}` };
-      }
-    }
-
-    // Vimeo
-    if (host.includes('vimeo.com')) {
-      const match = parsed.pathname.match(/(\d{6,14})/);
-      if (match) {
-        return { kind: 'iframe', src: `https://player.vimeo.com/video/${match[1]}` };
-      }
-    }
-
-    return { kind: 'none', src: '' };
+    const raw = localStorage.getItem(WATCHED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
   } catch {
-    return { kind: 'none', src: '' };
+    return [];
   }
 }
 
@@ -100,13 +75,19 @@ export const CourseDetailScreen: React.FC = () => {
     startTest,
     results,
     attempts,
+    isAdmin,
+    currentUser,
+    enrollInCourse,
   } = useApp();
 
   const [selectedSection, setSelectedSection] = useState<CourseSectionId | null>(null);
-  const [selectedSubject, setSelectedSubject] = useState<SubjectType | null>(null);
+  const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
   const [selectedChapter, setSelectedChapter] = useState<CourseChapter | null>(null);
   const [chapterTab, setChapterTab] = useState<ChapterContentTab>('lecture');
-  const [playingLectureId, setPlayingLectureId] = useState<string | null>(null);
+  const [activePlayerLectureId, setActivePlayerLectureId] = useState<string | null>(null);
+  const [watchedLectureIds, setWatchedLectureIds] = useState<string[]>(() => readWatchedLectureIds());
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [enrolling, setEnrolling] = useState(false);
 
   // Interactive chapter practice state
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
@@ -115,50 +96,83 @@ export const CourseDetailScreen: React.FC = () => {
   // Firestore course content state
   const [chapters, setChapters] = useState<CourseChapter[]>([]);
   const [items, setItems] = useState<CourseItem[]>([]);
+  const [batchNotices, setBatchNotices] = useState<BatchNotice[]>([]);
   const [loadingContent, setLoadingContent] = useState(false);
 
   const course = courses.find(c => c.id === activeCourseId);
-  const isEnrolled = course ? enrollments.some(e => e.courseId === course.id) : false;
+  const isEnrolled = course
+    ? enrollments.some(e => e.courseId === course.id && e.status !== 'revoked' && e.status !== 'pending')
+    : false;
+  const isPending = course
+    ? enrollments.some(e => e.courseId === course.id && e.status === 'pending')
+    : false;
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
-      if (!course?.id) {
-        setChapters([]);
-        setItems([]);
-        return;
-      }
-      setLoadingContent(true);
-      const [ch, it] = await Promise.all([
-        fetchCourseChapters(course.id),
-        fetchCourseItems(course.id),
-      ]);
+    if (!course?.id) {
+      setChapters([]);
+      setItems([]);
+      setLoadingContent(false);
+      return;
+    }
+
+    setLoadingContent(true);
+    fetchCourseChapters(course.id)
+      .then(ch => {
+        if (!cancelled) setChapters(ch);
+      })
+      .catch(() => {
+        if (!cancelled) setChapters([]);
+      });
+
+    if (isEnrolled || isAdmin) {
+      fetchBatchNotices(course.id, 30)
+        .then(list => {
+          if (!cancelled) setBatchNotices(list.filter(n => n.isActive || isAdmin));
+        })
+        .catch(() => {
+          if (!cancelled) setBatchNotices([]);
+        });
+    } else {
+      setBatchNotices([]);
+    }
+
+    const unsubscribe = subscribeCourseItems(course.id, liveItems => {
       if (!cancelled) {
-        setChapters(ch);
-        setItems(it);
+        setItems(liveItems);
         setLoadingContent(false);
       }
-    };
-    load();
+    });
+
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [course?.id]);
+  }, [course?.id, isEnrolled, isAdmin]);
 
   // Reset nested selection when switching course
   useEffect(() => {
     setSelectedSection(null);
     setSelectedSubject(null);
     setSelectedChapter(null);
-    setPlayingLectureId(null);
+    setActivePlayerLectureId(null);
     setSelectedAnswers({});
     setCheckedQuestions({});
   }, [activeCourseId]);
 
-  const examInfo = useMemo(
-    () => (course ? EXAMS_LIST.find(e => e.id === course.examId) : undefined),
-    [course]
-  );
+  const toggleWatchedLecture = (lectureId: string) => {
+    setWatchedLectureIds(prev => {
+      const next = prev.includes(lectureId) ? prev.filter(id => id !== lectureId) : [...prev, lectureId];
+      try {
+        localStorage.setItem(WATCHED_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const examsLabel = useMemo(() => (course ? formatCourseExamsLabel(course) : ''), [course]);
 
   const linkedTests = useMemo(() => {
     if (!course) return [];
@@ -167,9 +181,7 @@ export const CourseDetailScreen: React.FC = () => {
 
   const courseSubjects = useMemo(() => {
     if (!course) return [];
-    const examSubjects = examInfo?.subjects || [];
-    const chapterSubjects = chapters.map(c => c.subject);
-    const merged = Array.from(new Set([...examSubjects, ...chapterSubjects]));
+    const merged = getCourseSubjects(course, chapters);
     return merged.map(sub => {
       const subChapters = chapters.filter(c => c.subject === sub);
       const subResources = items.filter(
@@ -177,17 +189,18 @@ export const CourseDetailScreen: React.FC = () => {
       );
       return {
         subject: sub,
-        label: SUBJECT_LABELS[sub] || sub,
+        label: getCourseSubjectLabel(sub),
         chapters: subChapters,
         resourceCount: subResources.length,
       };
     });
-  }, [course, examInfo, chapters, items]);
+  }, [course, chapters, items]);
 
   const courseNotices = useMemo(() => {
     if (!course) return [];
+    const targetExams = getCourseExamIds(course);
     return announcements.filter(
-      a => a.isActive && (a.targetExam === 'all' || a.targetExam === course.examId)
+      a => a.isActive && (a.targetExam === 'all' || targetExams.includes(a.targetExam))
     );
   }, [course, announcements]);
 
@@ -242,6 +255,46 @@ export const CourseDetailScreen: React.FC = () => {
     return { checked, correct, total: chapterQuestions.length };
   }, [chapterQuestions, checkedQuestions, selectedAnswers]);
 
+  const liveAndUpcomingLectures = useMemo(() => {
+    return items
+      .filter(i => i.itemType === 'lecture' && i.isLive && i.liveStatus !== 'ended')
+      .sort((a, b) => {
+        const aLive = a.liveStatus === 'live' ? 0 : 1;
+        const bLive = b.liveStatus === 'live' ? 0 : 1;
+        if (aLive !== bLive) return aLive - bLive;
+        const aTime = a.scheduledAt ? new Date(a.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+        const bTime = b.scheduledAt ? new Date(b.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+        return aTime - bTime;
+      });
+  }, [items]);
+
+  const activePlayerLecture = useMemo(
+    () => (activePlayerLectureId ? items.find(i => i.id === activePlayerLectureId) || null : null),
+    [items, activePlayerLectureId]
+  );
+
+  const activePlayerChapter = useMemo(
+    () =>
+      activePlayerLecture
+        ? chapters.find(c => c.id === activePlayerLecture.chapterId) || null
+        : null,
+    [chapters, activePlayerLecture]
+  );
+
+  const activePlayerPlaylist = useMemo(() => {
+    if (!activePlayerLecture) return [];
+    return items.filter(
+      i => i.chapterId === activePlayerLecture.chapterId && i.itemType === 'lecture'
+    );
+  }, [items, activePlayerLecture]);
+
+  const activePlayerNotes = useMemo(() => {
+    if (!activePlayerLecture) return [];
+    return items.filter(
+      i => i.chapterId === activePlayerLecture.chapterId && i.itemType === 'note'
+    );
+  }, [items, activePlayerLecture]);
+
   const goBackToCourses = () => {
     setCurrentScreen('main');
     setActiveTab('courses');
@@ -250,7 +303,7 @@ export const CourseDetailScreen: React.FC = () => {
   const handleBack = () => {
     if (selectedChapter) {
       setSelectedChapter(null);
-      setPlayingLectureId(null);
+      setActivePlayerLectureId(null);
       return;
     }
     if (selectedSubject) {
@@ -266,7 +319,7 @@ export const CourseDetailScreen: React.FC = () => {
 
   const openChapter = (ch: CourseChapter) => {
     setSelectedChapter(ch);
-    setPlayingLectureId(null);
+    setActivePlayerLectureId(null);
     setSelectedAnswers({});
     setCheckedQuestions({});
     // Pick the first tab that has content
@@ -335,34 +388,34 @@ export const CourseDetailScreen: React.FC = () => {
     {
       id: 'notices',
       title: 'Notices',
-      subtitle: 'Exam alerts, updates & announcements',
-      count: courseNotices.length,
+      subtitle: 'Private batch updates & exam announcements',
+      count: courseNotices.length + batchNotices.length,
       icon: Bell,
       tint: 'bg-amber-50 text-amber-600',
     },
   ];
 
   // Dynamic breadcrumb / header title
-  let headerEyebrow = `${examInfo?.shortName || course.examId} · ${COURSE_TYPE_LABEL[course.courseType] || 'Program'}`;
+  let headerEyebrow = `${examsLabel} · ${COURSE_TYPE_LABEL[course.courseType] || 'Program'}`;
   let headerTitle = course.title;
   if (selectedSection === 'subjects') {
     if (selectedChapter) {
-      headerEyebrow = `${SUBJECT_LABELS[selectedChapter.subject]} · Chapter ${selectedChapter.orderIndex}`;
+      headerEyebrow = `${getCourseSubjectLabel(selectedChapter.subject)} · Chapter ${selectedChapter.orderIndex}`;
       headerTitle = selectedChapter.title;
     } else if (selectedSubject) {
       headerEyebrow = `${course.title} · Subjects`;
-      headerTitle = SUBJECT_LABELS[selectedSubject];
+      headerTitle = getCourseSubjectLabel(selectedSubject);
     } else {
       headerEyebrow = course.title;
       headerTitle = 'Subjects';
     }
   } else if (selectedSection === 'resources') {
     if (selectedChapter) {
-      headerEyebrow = `Resources · ${SUBJECT_LABELS[selectedChapter.subject]}`;
+      headerEyebrow = `Resources · ${getCourseSubjectLabel(selectedChapter.subject)}`;
       headerTitle = selectedChapter.title;
     } else if (selectedSubject) {
       headerEyebrow = `${course.title} · Resource Folders`;
-      headerTitle = SUBJECT_LABELS[selectedSubject];
+      headerTitle = getCourseSubjectLabel(selectedSubject);
     } else {
       headerEyebrow = course.title;
       headerTitle = 'Resources';
@@ -440,7 +493,155 @@ export const CourseDetailScreen: React.FC = () => {
                   </span>
                 )}
               </div>
+
+              {!isEnrolled && (
+                <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5 tabular-nums">
+                    {course.isFree || course.price <= 0 ? (
+                      <div className="font-display text-xl font-bold text-emerald-700">Free Batch</div>
+                    ) : (
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-mono text-xl font-bold text-slate-900">
+                          ₹{course.price.toLocaleString('en-IN')}
+                        </span>
+                        {course.originalPrice && course.originalPrice > course.price && (
+                          <>
+                            <span className="font-mono text-xs text-slate-400 line-through">
+                              ₹{course.originalPrice.toLocaleString('en-IN')}
+                            </span>
+                            <span className="text-xs font-bold text-emerald-700">
+                              {Math.round(((course.originalPrice - course.price) / course.originalPrice) * 100)}% off
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {course.couponCode && (course.couponDiscountPercent || 0) > 0 && !course.isFree && (
+                      <p className="text-[11px] text-emerald-700 font-medium">
+                        Extra {course.couponDiscountPercent}% off with code <span className="font-mono font-bold">{course.couponCode}</span>
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={enrolling || isPending || course.enrollmentsEnabled === false}
+                    onClick={async () => {
+                      if (course.isFree || course.price <= 0) {
+                        setEnrolling(true);
+                        try {
+                          await enrollInCourse(course, 'free');
+                        } finally {
+                          setEnrolling(false);
+                        }
+                      } else {
+                        setShowCheckout(true);
+                      }
+                    }}
+                    className={`h-10 px-5 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap ${
+                      isPending
+                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                        : 'bg-slate-900 hover:bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {isPending
+                      ? 'Payment Verification Pending'
+                      : course.enrollmentsEnabled === false
+                        ? 'Enrollments Paused'
+                        : course.isFree || course.price <= 0
+                          ? enrolling
+                            ? 'Enrolling...'
+                            : 'Enroll Free'
+                          : `Buy Now · ₹${course.price.toLocaleString('en-IN')}`}
+                  </button>
+                </div>
+              )}
             </div>
+
+            {/* Live & Upcoming Classes */}
+            {liveAndUpcomingLectures.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 px-1">
+                  Live &amp; Upcoming Classes
+                </p>
+
+                <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden divide-y divide-slate-100">
+                  {liveAndUpcomingLectures.map(lec => {
+                    const isLiveNow = lec.liveStatus === 'live';
+                    const ch = chapters.find(c => c.id === lec.chapterId);
+                    const scheduledText = formatScheduledDate(lec.scheduledAt);
+                    return (
+                      <div
+                        key={lec.id}
+                        className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          <div
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                              isLiveNow ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {isLiveNow ? (
+                              <Radio className="w-5 h-5" />
+                            ) : (
+                              <CalendarClock className="w-5 h-5" />
+                            )}
+                          </div>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-semibold">
+                              {isLiveNow ? (
+                                <span className="inline-flex items-center gap-1.5 text-rose-600">
+                                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                                  Live Now
+                                </span>
+                              ) : (
+                                <span className="text-slate-600">Scheduled</span>
+                              )}
+                              {scheduledText && !isLiveNow && (
+                                <span className="text-slate-500 font-normal">· {scheduledText}</span>
+                              )}
+                              {ch && (
+                                <span className="text-slate-500 font-normal">
+                                  · {getCourseSubjectLabel(ch.subject)}
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="text-sm font-bold text-slate-900 leading-snug truncate">
+                              {lec.title}
+                            </h3>
+                            <p className="text-xs text-slate-500 truncate">
+                              {[lec.teacherName, ch?.title, lec.durationLabel].filter(Boolean).join(' · ') ||
+                                'Tap to open live classroom'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setActivePlayerLectureId(lec.id)}
+                          className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                            isLiveNow
+                              ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                              : 'bg-slate-900 hover:bg-emerald-600 text-white'
+                          }`}
+                        >
+                          {isLiveNow ? (
+                            <>
+                              <Radio className="w-3.5 h-3.5" />
+                              Join Live
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3 h-3 fill-current" />
+                              Open Room
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Section Directory */}
             <div className="space-y-2">
@@ -542,7 +743,7 @@ export const CourseDetailScreen: React.FC = () => {
               <div className="bg-white border border-slate-200/80 rounded-2xl p-10 text-center space-y-1.5">
                 <BookOpen className="w-6 h-6 text-slate-400 mx-auto" />
                 <p className="text-sm font-semibold text-slate-900">
-                  No chapters added for {SUBJECT_LABELS[selectedSubject]} yet
+                  No chapters added for {getCourseSubjectLabel(selectedSubject)} yet
                 </p>
                 <p className="text-xs text-slate-500 max-w-sm mx-auto">
                   Add chapters, video lectures, notes, and practice questions from the Admin Panel under Course Content.
@@ -640,70 +841,116 @@ export const CourseDetailScreen: React.FC = () => {
                     <Video className="w-6 h-6 text-slate-400 mx-auto" />
                     <p className="text-sm font-semibold text-slate-900">No lectures uploaded yet</p>
                     <p className="text-xs text-slate-500">
-                      Video lectures added for this chapter from the Admin Panel will play right here.
+                      Live and recorded lectures added for this chapter from the Admin Panel will appear here.
                     </p>
                   </div>
                 ) : (
                   chapterLectures.map(lec => {
-                    const embed = getSafeVideoEmbed(lec.url);
-                    const isPlaying = playingLectureId === lec.id;
-                    const safeUrl = isSafeHttpUrl(lec.url) ? lec.url : '';
-                    return (
-                      <div key={lec.id} className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden">
-                        <div className="p-4 sm:p-5 flex items-start justify-between gap-4">
-                          <div className="min-w-0 space-y-1">
-                            <div className="text-[11px] font-mono text-slate-500">
-                              Lecture {lec.orderIndex}
-                              {lec.durationLabel ? ` · ${lec.durationLabel}` : ''}
-                            </div>
-                            <h3 className="text-sm font-bold text-slate-900">{lec.title}</h3>
-                            {lec.body && (
-                              <p className="text-xs text-slate-600 leading-relaxed">{lec.body}</p>
-                            )}
-                          </div>
+                    const isLiveLecture = Boolean(lec.isLive);
+                    const liveStatus = isLiveLecture ? lec.liveStatus || 'scheduled' : undefined;
+                    const isLiveNow = isLiveLecture && liveStatus === 'live';
+                    const isScheduled = isLiveLecture && liveStatus === 'scheduled';
+                    const isEnded = isLiveLecture && liveStatus === 'ended';
+                    const hasReplay = isEnded && isSafeHttpUrl(lec.recordingUrl);
+                    const effectiveUrl = hasReplay ? lec.recordingUrl : lec.url;
+                    const embed = getSafeVideoEmbed(effectiveUrl, false);
+                    const isWatched = watchedLectureIds.includes(lec.id);
+                    const scheduledText = formatScheduledDate(lec.scheduledAt);
+                    const ctaLabel = isLiveNow
+                      ? 'Join Live'
+                      : isScheduled
+                      ? isAdmin
+                        ? 'Enter Early'
+                        : 'Waiting Room'
+                      : hasReplay
+                      ? 'Watch Replay'
+                      : 'Watch';
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            {embed.kind !== 'none' && (
-                              <button
-                                type="button"
-                                onClick={() => setPlayingLectureId(isPlaying ? null : lec.id)}
-                                className="px-3 py-2 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Play className="w-3 h-3 fill-current" />
-                                {isPlaying ? 'Hide' : 'Watch'}
-                              </button>
-                            )}
-                            {safeUrl && (
-                              <a
-                                href={safeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                Open
-                              </a>
+                    return (
+                      <button
+                        key={lec.id}
+                        type="button"
+                        onClick={() => setActivePlayerLectureId(lec.id)}
+                        className="w-full text-left bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3.5 transition-all cursor-pointer group"
+                      >
+                        {/* Dark cinema preview thumbnail */}
+                        <div className="relative w-full sm:w-36 aspect-video sm:aspect-[16/10] rounded-xl bg-[#0B0F17] overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="absolute inset-0 bg-gradient-to-tr from-[#0B0F17] via-slate-900/90 to-slate-800/70" />
+                          <div
+                            className={`relative w-10 h-10 rounded-full flex items-center justify-center transition-transform group-hover:scale-105 ${
+                              isLiveNow
+                                ? 'bg-rose-600 text-white'
+                                : isWatched
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-white/15 text-white border border-white/25'
+                            }`}
+                          >
+                            {isLiveNow ? (
+                              <Radio className="w-4 h-4" />
+                            ) : isWatched ? (
+                              <CheckCircle2 className="w-4 h-4" />
+                            ) : (
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
                             )}
                           </div>
+                          {lec.durationLabel && (
+                            <span className="absolute bottom-2 right-2 text-[10px] font-mono font-semibold text-white/90 bg-black/65 px-1.5 py-0.5 rounded">
+                              {lec.durationLabel}
+                            </span>
+                          )}
+                          {isLiveNow && (
+                            <span className="absolute top-2 left-2 inline-flex items-center gap-1 text-[10px] font-bold text-white bg-rose-600/95 px-1.5 py-0.5 rounded">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                              LIVE
+                            </span>
+                          )}
                         </div>
 
-                        {isPlaying && embed.kind === 'iframe' && (
-                          <div className="aspect-video w-full bg-slate-950 border-t border-slate-200">
-                            <iframe
-                              src={embed.src}
-                              title={lec.title}
-                              className="w-full h-full"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                              allowFullScreen
-                            />
+                        {/* Metadata */}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-medium text-slate-500">
+                            <span className="font-mono">Lecture {lec.orderIndex}</span>
+                            {isLiveNow && <span className="font-semibold text-rose-600">· Live Now</span>}
+                            {isScheduled && (
+                              <span className="font-semibold text-amber-700">
+                                · Scheduled{scheduledText ? ` (${scheduledText})` : ''}
+                              </span>
+                            )}
+                            {hasReplay && <span className="font-semibold text-emerald-700">· Replay Ready</span>}
+                            {isEnded && !hasReplay && <span className="text-slate-500">· Ended</span>}
+                            {embed.kind !== 'none' && <span>· {embed.platformLabel}</span>}
+                            {isWatched && <span className="font-semibold text-emerald-700">· Completed</span>}
                           </div>
-                        )}
-                        {isPlaying && embed.kind === 'video' && (
-                          <div className="w-full bg-slate-950 border-t border-slate-200">
-                            <video controls src={embed.src} className="w-full max-h-[380px]" />
-                          </div>
-                        )}
-                      </div>
+
+                          <h3 className="text-sm font-bold text-slate-900 leading-snug group-hover:text-emerald-700 transition-colors">
+                            {lec.title}
+                          </h3>
+
+                          {(lec.teacherName || lec.body) && (
+                            <p className="text-xs text-slate-500 line-clamp-1">
+                              {[lec.teacherName, lec.body].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Single primary CTA */}
+                        <div className="sm:shrink-0 flex items-center justify-end">
+                          <span
+                            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap w-full sm:w-auto transition-colors ${
+                              isLiveNow
+                                ? 'bg-rose-600 text-white group-hover:bg-rose-700'
+                                : 'bg-slate-900 text-white group-hover:bg-emerald-600'
+                            }`}
+                          >
+                            {isLiveNow ? (
+                              <Radio className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3 h-3 fill-current" />
+                            )}
+                            {ctaLabel}
+                          </span>
+                        </div>
+                      </button>
                     );
                   })
                 )}
@@ -926,7 +1173,7 @@ export const CourseDetailScreen: React.FC = () => {
               <div className="bg-white border border-slate-200/80 rounded-2xl p-10 text-center space-y-1.5">
                 <FolderOpen className="w-6 h-6 text-slate-400 mx-auto" />
                 <p className="text-sm font-semibold text-slate-900">
-                  No chapter folders in {SUBJECT_LABELS[selectedSubject]} yet
+                  No chapter folders in {getCourseSubjectLabel(selectedSubject)} yet
                 </p>
                 <p className="text-xs text-slate-500">
                   Chapters added from the Admin Panel automatically appear here as resource folders.
@@ -1085,40 +1332,122 @@ export const CourseDetailScreen: React.FC = () => {
         {/* NOTICES                                                           */}
         {/* ================================================================= */}
         {selectedSection === 'notices' && (
-          <div className="space-y-3">
-            {courseNotices.length === 0 ? (
-              <div className="bg-white border border-slate-200/80 rounded-2xl p-8 text-center space-y-1.5">
-                <Bell className="w-6 h-6 text-slate-400 mx-auto" />
-                <p className="text-sm font-semibold text-slate-900">No notices right now</p>
-                <p className="text-xs text-slate-500">
-                  Important updates and announcements for {examInfo?.shortName || course.examId} will show up here.
-                </p>
-              </div>
-            ) : (
-              courseNotices.map(notice => (
-                <div
-                  key={notice.id}
-                  className={`rounded-2xl p-4 sm:p-5 border space-y-1.5 ${
-                    notice.priority === 'urgent'
-                      ? 'bg-rose-50/70 border-rose-200'
-                      : notice.priority === 'important'
-                      ? 'bg-amber-50/70 border-amber-200'
-                      : 'bg-white border-slate-200/80'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-slate-900">{notice.title}</span>
-                    <span className="text-[11px] font-semibold capitalize text-slate-600 shrink-0">
-                      {notice.priority}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{notice.message}</p>
+          <div className="space-y-5">
+            {/* Private Batch Notices */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
+                Batch-Only Notices
+              </h3>
+              {!isEnrolled && !isAdmin ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 text-xs text-slate-600">
+                  Enroll in this batch to view private batch announcements posted by faculty.
                 </div>
-              ))
-            )}
+              ) : batchNotices.length === 0 ? (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-6 text-center space-y-1">
+                  <Bell className="w-5 h-5 text-slate-400 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-800">No batch-specific notices yet</p>
+                </div>
+              ) : (
+                batchNotices.map(notice => (
+                  <div
+                    key={notice.id}
+                    className={`rounded-2xl p-4 sm:p-5 border space-y-1.5 ${
+                      notice.priority === 'urgent'
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : notice.priority === 'important'
+                          ? 'bg-amber-50/70 border-amber-200'
+                          : 'bg-sky-50/60 border-sky-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-slate-900">{notice.title}</span>
+                      <span className="text-[11px] font-semibold text-indigo-700 shrink-0">
+                        Batch Only · {notice.priority}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed">{notice.message}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Matching Exam / Public Notices */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
+                Exam Announcements ({examsLabel})
+              </h3>
+              {courseNotices.length === 0 ? (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-6 text-center space-y-1">
+                  <Bell className="w-5 h-5 text-slate-400 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-800">No exam announcements right now</p>
+                </div>
+              ) : (
+                courseNotices.map(notice => (
+                  <div
+                    key={notice.id}
+                    className={`rounded-2xl p-4 sm:p-5 border space-y-1.5 ${
+                      notice.priority === 'urgent'
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : notice.priority === 'important'
+                          ? 'bg-amber-50/70 border-amber-200'
+                          : 'bg-white border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-slate-900">{notice.title}</span>
+                      <span className="text-[11px] font-semibold capitalize text-slate-600 shrink-0">
+                        {notice.priority}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">{notice.message}</p>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
       </div>
+
+      {activePlayerLecture && (
+        <LecturePlayerModal
+          courseId={course.id}
+          chapterTitle={activePlayerChapter?.title || course.title}
+          lecture={activePlayerLecture}
+          playlist={activePlayerPlaylist}
+          chapterNotes={activePlayerNotes}
+          isAdmin={isAdmin}
+          viewerName={currentUser?.name || 'Student'}
+          watchedIds={watchedLectureIds}
+          onToggleWatched={toggleWatchedLecture}
+          onSelectLecture={lec => setActivePlayerLectureId(lec.id)}
+          onClose={() => setActivePlayerLectureId(null)}
+        />
+      )}
+      {showCheckout && (
+        <CourseCheckoutModal
+          course={course}
+          busy={enrolling}
+          onConfirm={async (payload: CheckoutConfirmPayload) => {
+            setEnrolling(true);
+            try {
+              await enrollInCourse(course, payload.paymentMethod, {
+                couponCode: payload.couponCode,
+                discountApplied: payload.discountApplied,
+                originalPrice: payload.originalPrice,
+                pricePaid: payload.pricePaid,
+                status: payload.status,
+                paymentId: payload.paymentId,
+                gatewayOrderId: payload.gatewayOrderId,
+                utrNumber: payload.utrNumber,
+              });
+              setShowCheckout(false);
+            } finally {
+              setEnrolling(false);
+            }
+          }}
+          onClose={() => setShowCheckout(false)}
+        />
+      )}
     </div>
   );
 };

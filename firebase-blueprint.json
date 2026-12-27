@@ -21,7 +21,10 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "email": { "type": "string", "minLength": 0, "maxLength": 150 },
+        "phoneNumber": { "type": "string", "maxLength": 25 },
+        "username": { "type": "string", "maxLength": 32 },
+        "authProvider": { "type": "string", "enum": ["google", "phone", "password"] },
         "selectedExam": { "type": "string", "maxLength": 50 },
         "classGrade": { "type": "string", "maxLength": 50 },
         "avatarUrl": { "type": "string", "maxLength": 500 },
@@ -39,6 +42,52 @@
         "updatedAt": { "type": "string", "maxLength": 100 }
       },
       "required": ["id", "email", "name"]
+    },
+    "UsernameHandle": {
+      "title": "UsernameHandle",
+      "description": "Unique username reservation document (no PII/email stored)",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "userId", "createdAt"]
+    },
+    "BatchNotice": {
+      "title": "BatchNotice",
+      "description": "Private announcement scoped exclusively to one course batch and its enrolled students",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "priority": { "type": "string", "enum": ["info", "important", "urgent"] },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "title", "message", "priority", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StudentNotice": {
+      "title": "StudentNotice",
+      "description": "Private direct notice readable exclusively by the target student and admins",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "priority": { "type": "string", "enum": ["info", "important", "urgent"] },
+        "isRead": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "message", "priority", "isRead", "isActive", "createdBy", "createdAt", "updatedAt"]
     },
     "TestResult": {
       "title": "TestResult",
@@ -204,9 +253,18 @@
         "description": { "type": "string", "maxLength": 600 },
         "courseType": { "type": "string", "enum": ["test-series", "full-course", "crash-course", "revision", "other"] },
         "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "examIds": { "type": "array", "description": "Bounded list (1 to 7) of target exam IDs this batch serves" },
+        "subjects": { "type": "array", "description": "Bounded list (up to 20) of custom or standard subject IDs in this batch" },
         "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
         "isFree": { "type": "boolean" },
         "durationLabel": { "type": "string", "maxLength": 60 },
+        "batchTag": { "type": "string", "maxLength": 40 },
+        "teacherSubtitle": { "type": "string", "maxLength": 100 },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "couponDiscountPercent": { "type": "number" },
+        "enrollmentsEnabled": { "type": "boolean" },
         "highlights": { "type": "array", "description": "Bounded up to 12 course highlight strings" },
         "isPublished": { "type": "boolean" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -225,10 +283,42 @@
         "courseTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
         "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
         "pricePaid": { "type": "number" },
-        "paymentMethod": { "type": "string", "enum": ["free", "upi", "card", "demo"] },
+        "originalPrice": { "type": "number" },
+        "discountApplied": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "paymentId": { "type": "string", "maxLength": 120 },
+        "gatewayOrderId": { "type": "string", "maxLength": 120 },
+        "utrNumber": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "pending", "revoked"] },
+        "paymentMethod": { "type": "string", "enum": ["free", "razorpay", "upi", "card", "manual", "demo"] },
         "enrolledAt": { "type": "string", "minLength": 1, "maxLength": 100 }
       },
       "required": ["courseId", "userId", "courseTitle", "examId", "pricePaid", "paymentMethod", "enrolledAt"]
+    },
+    "EnrollmentOrder": {
+      "title": "EnrollmentOrder",
+      "description": "Course enrollment and purchase ledger for admin revenue tracking and access control",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "studentEmail": { "type": "string", "maxLength": 150 },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "originalPrice": { "type": "number" },
+        "discountApplied": { "type": "number" },
+        "pricePaid": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "paymentId": { "type": "string", "maxLength": 120 },
+        "gatewayOrderId": { "type": "string", "maxLength": 120 },
+        "utrNumber": { "type": "string", "maxLength": 64 },
+        "paymentMethod": { "type": "string", "enum": ["free", "razorpay", "upi", "card", "manual", "demo"] },
+        "status": { "type": "string", "enum": ["active", "pending", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "userId", "studentName", "courseTitle", "examId", "originalPrice", "discountApplied", "pricePaid", "paymentMethod", "status", "createdAt"]
     },
     "WeeklyTask": {
       "title": "WeeklyTask",
@@ -253,7 +343,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "subject": { "type": "string", "enum": ["physics", "chemistry", "mathematics", "biology", "english", "reasoning", "general-awareness"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[a-zA-Z0-9_\\- ]+$" },
         "title": { "type": "string", "minLength": 2, "maxLength": 140 },
         "orderIndex": { "type": "number" },
         "summary": { "type": "string", "maxLength": 400 },
@@ -270,7 +360,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "chapterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "subject": { "type": "string", "enum": ["physics", "chemistry", "mathematics", "biology", "english", "reasoning", "general-awareness"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[a-zA-Z0-9_\\- ]+$" },
         "itemType": { "type": "string", "enum": ["lecture", "note", "resource", "question"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "orderIndex": { "type": "number" },
@@ -282,16 +372,112 @@
         "correctAnswerText": { "type": "string", "maxLength": 200 },
         "marks": { "type": "number" },
         "negativeMarks": { "type": "number" },
+        "isLive": { "type": "boolean" },
+        "liveStatus": { "type": "string", "enum": ["scheduled", "live", "ended"] },
+        "broadcastMode": { "type": "string", "enum": ["native", "external"] },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "teacherName": { "type": "string", "maxLength": 100 },
+        "recordingUrl": { "type": "string", "maxLength": 600 },
         "isPublished": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "courseId", "chapterId", "subject", "itemType", "title", "orderIndex", "isPublished", "updatedAt"]
+    },
+    "LiveLectureMessage": {
+      "title": "LiveLectureMessage",
+      "description": "Real-time student doubt or teacher message inside a live lecture room",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["student", "teacher"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "isPinned": { "type": "boolean" },
+        "isDoubt": { "type": "boolean" },
+        "answerText": { "type": "string", "maxLength": 500 },
+        "answeredBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "itemId", "senderUid", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "LiveLecturePoll": {
+      "title": "LiveLecturePoll",
+      "description": "Real-time classroom poll launched by teacher during a live lecture",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "question": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "options": { "type": "array", "description": "Bounded 2 to 4 poll options" },
+        "isActive": { "type": "boolean" },
+        "correctOptionId": { "type": "string", "maxLength": 16 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "itemId", "question", "options", "isActive", "createdBy", "createdAt"]
+    },
+    "LiveLecturePollVote": {
+      "title": "LiveLecturePollVote",
+      "description": "Single student vote for a live classroom poll",
+      "type": "object",
+      "properties": {
+        "voterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "optionId": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "votedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["voterUid", "optionId", "votedAt"]
+    },
+    "LiveBroadcastSession": {
+      "title": "LiveBroadcastSession",
+      "description": "Built-in in-app one-to-many live broadcast session hosted by an admin/teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sourceMode": { "type": "string", "enum": ["camera", "screen", "board"] },
+        "isActive": { "type": "boolean" },
+        "viewerCount": { "type": "number" },
+        "micMuted": { "type": "boolean" },
+        "camOff": { "type": "boolean" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "itemId", "hostUid", "hostName", "sourceMode", "isActive", "viewerCount", "micMuted", "camOff", "startedAt", "updatedAt"]
+    },
+    "LiveBroadcastPeer": {
+      "title": "LiveBroadcastPeer",
+      "description": "Ephemeral WebRTC signaling record between host broadcast and one signed-in viewer",
+      "type": "object",
+      "properties": {
+        "viewerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "viewerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["joining", "offered", "answered", "connected"] },
+        "offerSdp": { "type": "string", "maxLength": 24000 },
+        "answerSdp": { "type": "string", "maxLength": 24000 },
+        "hostCandidatesJson": { "type": "string", "maxLength": 16000 },
+        "viewerCandidatesJson": { "type": "string", "maxLength": 16000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["viewerUid", "viewerName", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Role-based allowlist for panel administrators"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/EnrollmentOrder" },
+      "description": "Course enrollment and purchase records readable by owner or admin"
     },
     "/courses/{courseId}": {
       "schema": { "$ref": "#/entities/Course" },
@@ -304,6 +490,26 @@
     "/courses/{courseId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/CourseItem" },
       "description": "Admin-managed lectures, notes, resources, and practice questions within a course chapter"
+    },
+    "/courses/{courseId}/items/{itemId}/liveMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/LiveLectureMessage" },
+      "description": "Real-time live class chat and doubts for a lecture item"
+    },
+    "/courses/{courseId}/items/{itemId}/livePolls/{pollId}": {
+      "schema": { "$ref": "#/entities/LiveLecturePoll" },
+      "description": "Real-time classroom polls created by teachers inside a lecture"
+    },
+    "/courses/{courseId}/items/{itemId}/livePolls/{pollId}/votes/{voterUid}": {
+      "schema": { "$ref": "#/entities/LiveLecturePollVote" },
+      "description": "Student vote per poll keyed by Firebase Auth UID"
+    },
+    "/courses/{courseId}/items/{itemId}/liveSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveBroadcastSession" },
+      "description": "Native in-app live broadcast session state for a lecture"
+    },
+    "/courses/{courseId}/items/{itemId}/liveSessions/{sessionId}/peers/{viewerUid}": {
+      "schema": { "$ref": "#/entities/LiveBroadcastPeer" },
+      "description": "Private WebRTC signaling document between teacher host and single viewer"
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
@@ -324,6 +530,18 @@
     "/users/{userId}/weeklyTasks/{taskId}": {
       "schema": { "$ref": "#/entities/WeeklyTask" },
       "description": "Student custom daily goals and 1-week task planner with reminders"
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameHandle" },
+      "description": "Unique username reservation handles (public get for availability check only; no PII)"
+    },
+    "/courses/{courseId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/BatchNotice" },
+      "description": "Admin-published batch notices visible only to enrolled students and admins"
+    },
+    "/users/{userId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/StudentNotice" },
+      "description": "Private direct notices visible only to the target student and admins"
     },
     "/tests/{testId}": {
       "schema": { "$ref": "#/entities/Test" },

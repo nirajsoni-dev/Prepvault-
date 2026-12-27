@@ -21,7 +21,9 @@ import {
   ManagedTest,
   Question,
   CourseEnrollment,
-  WeeklyTask
+  WeeklyTask,
+  PaymentMethod,
+  StudentNotice
 } from '../types';
 import { 
   SAMPLE_TESTS, 
@@ -31,7 +33,19 @@ import {
   INITIAL_DAILY_CHALLENGES, 
   XP_LEVEL_TIERS 
 } from '../data/mockData';
-import { auth, googleProvider, signInWithPopup, fbSignOut } from '../firebase/config';
+import {
+  auth,
+  googleProvider,
+  signInWithPopup,
+  fbSignOut,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updateProfile,
+  type ConfirmationResult,
+} from '../firebase/config';
 import { onAuthStateChanged } from 'firebase/auth';
 import { 
   syncUserProfileToFirestore, 
@@ -45,10 +59,15 @@ import {
   saveWeeklyTaskToFirestore,
   updateWeeklyTaskInFirestore,
   deleteWeeklyTaskFromFirestore,
-  fetchWeeklyTasksFromFirestore
+  fetchWeeklyTasksFromFirestore,
+  checkUsernameAvailable,
+  reserveUsernameHandle,
+  fetchStudentNoticesFromFirestore,
+  markStudentNoticeRead
 } from '../firebase/firestoreService';
 import {
   checkIsAdmin,
+  createOrderRecord,
   fetchActiveAnnouncements,
   fetchActiveExamSchedules,
   fetchActiveTopics,
@@ -56,6 +75,55 @@ import {
   fetchPublishedCourses,
   fetchPublishedTests
 } from '../firebase/adminService';
+
+const SYNTHETIC_USERNAME_DOMAIN = 'users.prepvault.app';
+
+function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^@/, '');
+}
+
+function identifierToAuthEmail(identifier: string): { email: string; username?: string } {
+  const trimmed = identifier.trim();
+  if (trimmed.includes('@')) {
+    return { email: trimmed.toLowerCase() };
+  }
+  const username = normalizeUsername(trimmed);
+  return { email: `${username}@${SYNTHETIC_USERNAME_DOMAIN}`, username };
+}
+
+function formatFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  switch (code) {
+    case 'auth/operation-not-allowed':
+      return 'This sign-in method is not enabled in Firebase Console yet. Please enable Phone / Email-Password sign-in in Authentication → Sign-in method.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect username/email or password. Please try again.';
+    case 'auth/email-already-in-use':
+      return 'This username or email is already registered. Please sign in instead.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid username (3–32 chars: letters, numbers, _, ., -) or email address.';
+    case 'auth/invalid-phone-number':
+      return 'Please enter a valid phone number with country code (e.g. +919876543210).';
+    case 'auth/invalid-verification-code':
+      return 'Invalid OTP code. Please check the 6-digit code and try again.';
+    case 'auth/code-expired':
+      return 'OTP has expired. Please request a new OTP.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a few minutes and try again.';
+    case 'auth/billing-not-enabled':
+      return 'SMS OTP requires Blaze billing enabled in Firebase Console (or configure test phone numbers in Authentication → Sign-in method → Phone).';
+    case 'auth/captcha-check-failed':
+      return 'reCAPTCHA verification failed. Please reload the page and try again.';
+    case 'auth/popup-closed-by-user':
+      return 'Sign-in window was closed before completing login.';
+    default:
+      return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+  }
+}
 
 interface AppContextType {
   currentUser: User | null;
@@ -84,9 +152,24 @@ interface AppContextType {
   enrollments: CourseEnrollment[];
   weeklyTasks: WeeklyTask[];
   announcements: Announcement[];
+  studentNotices: StudentNotice[];
+  markStudentNoticeAsRead: (noticeId: string) => void;
   cloudExamSchedules: Record<string, ManagedExamSchedule>;
   refreshCloudCatalog: () => Promise<void>;
-  enrollInCourse: (course: ManagedCourse, paymentMethod: 'free' | 'upi' | 'card' | 'demo') => Promise<CourseEnrollment>;
+  enrollInCourse: (
+    course: ManagedCourse,
+    paymentMethod: PaymentMethod,
+    options?: {
+      couponCode?: string;
+      discountApplied?: number;
+      pricePaid?: number;
+      originalPrice?: number;
+      status?: 'active' | 'pending';
+      paymentId?: string;
+      gatewayOrderId?: string;
+      utrNumber?: string;
+    }
+  ) => Promise<CourseEnrollment>;
   addWeeklyTask: (title: string, dateStr: string, reminderTime?: string) => WeeklyTask;
   toggleWeeklyTask: (taskId: string) => void;
   deleteWeeklyTask: (taskId: string) => void;
@@ -94,6 +177,18 @@ interface AppContextType {
   awardTimeBasedXp: (maxXp: number, timeSpentSeconds: number, totalExpectedSeconds: number, reason: string) => number;
   skipActiveTest: (timeSpentSeconds: number) => number;
   signInWithGoogle: (stayOnCurrentScreen?: boolean) => Promise<void>;
+  loginWithUsernameOrEmail: (identifier: string, password: string) => Promise<void>;
+  signupWithUsernameOrEmail: (input: {
+    fullName: string;
+    username: string;
+    email?: string;
+    password: string;
+    exam: ExamType;
+  }) => Promise<void>;
+  sendPasswordReset: (identifier: string) => Promise<void>;
+  sendMobileOtp: (phoneE164: string, recaptchaContainerId: string) => Promise<void>;
+  verifyMobileOtp: (code: string, displayName?: string) => Promise<void>;
+  clearAuthError: () => void;
   claimDailyChallenge: (challengeId: string) => { xp: number; bonus?: string } | null;
   claimDailyChest: () => { xp: number; bonus: string } | null;
   incrementChallengeProgress: (category: ChallengeCategory, amount?: number) => void;
@@ -196,10 +291,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return [];
   });
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [studentNotices, setStudentNotices] = useState<StudentNotice[]>([]);
   const [cloudExamSchedules, setCloudExamSchedules] = useState<Record<string, ManagedExamSchedule>>({});
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const otpConfirmationRef = React.useRef<ConfirmationResult | null>(null);
+  const recaptchaRef = React.useRef<RecaptchaVerifier | null>(null);
   
   const [attempts, setAttempts] = useState<Record<string, TestAttempt>>(() => {
     const saved = localStorage.getItem('prepvault_attempts');
@@ -380,10 +478,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setCurrentUser(cloudProfile);
           } else {
             // First time Firebase login: initialize Firestore profile at zero
+            const providerId = fbUser.providerData?.[0]?.providerId || '';
+            const derivedProvider: User['authProvider'] =
+              providerId === 'phone' ? 'phone' : providerId === 'password' ? 'password' : 'google';
+            const fallbackName =
+              fbUser.displayName ||
+              (fbUser.phoneNumber ? `Student ${fbUser.phoneNumber.slice(-4)}` : '') ||
+              fbUser.email?.split('@')[0] ||
+              'Student Aspirant';
             const newProfile: User = {
               id: fbUser.uid,
-              name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Student Aspirant',
+              name: fallbackName,
               email: fbUser.email || '',
+              phoneNumber: fbUser.phoneNumber || undefined,
+              authProvider: derivedProvider,
               selectedExam: selectedExam || 'jee-main',
               classGrade: 'Class 12',
               avatarUrl: fbUser.photoURL || '',
@@ -402,12 +510,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setCurrentUser(newProfile);
           }
 
-          // Fetch user's saved test results, challenges, enrollments, and weekly tasks from Firestore
-          const [cloudResults, cloudChallenges, cloudEnrollments, cloudTasks] = await Promise.all([
+          // Fetch user's saved test results, challenges, enrollments, weekly tasks, and personal notices from Firestore
+          const [cloudResults, cloudChallenges, cloudEnrollments, cloudTasks, cloudPersonalNotices] = await Promise.all([
             fetchTestResultsFromFirestore(fbUser.uid),
             fetchDailyChallengesFromFirestore(fbUser.uid),
             fetchEnrollmentsFromFirestore(fbUser.uid),
             fetchWeeklyTasksFromFirestore(fbUser.uid),
+            fetchStudentNoticesFromFirestore(fbUser.uid),
           ]);
           if (cloudResults && cloudResults.length > 0) {
             setResults(cloudResults);
@@ -421,6 +530,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           if (cloudTasks && cloudTasks.length > 0) {
             setWeeklyTasks(cloudTasks);
           }
+          setStudentNotices(cloudPersonalNotices || []);
         } catch (err) {
           console.debug('Firebase initial sync error:', err);
         } finally {
@@ -431,6 +541,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setIsFirebaseConnected(false);
         setIsAdmin(false);
         setAdminRole(null);
+        setStudentNotices([]);
         setIsAuthReady(true);
       }
     });
@@ -523,10 +634,258 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     } catch (err: unknown) {
       console.error('Google sign in error:', err);
-      const message = err instanceof Error ? err.message : 'Google sign-in failed. Please try again.';
-      setFirebaseAuthError(message);
+      setFirebaseAuthError(formatFirebaseAuthError(err));
     } finally {
       setIsSyncingWithFirebase(false);
+    }
+  };
+
+  const clearAuthError = () => setFirebaseAuthError(null);
+
+  const hydrateUserSession = async (fbUser: NonNullable<typeof auth.currentUser>, fallbackOverrides?: Partial<User>) => {
+    let profile = await fetchUserProfileFromFirestore(fbUser.uid);
+    if (!profile) {
+      const providerId = fbUser.providerData?.[0]?.providerId || '';
+      const authProvider: User['authProvider'] =
+        fallbackOverrides?.authProvider ||
+        (providerId === 'phone' ? 'phone' : providerId === 'password' ? 'password' : 'google');
+      profile = {
+        id: fbUser.uid,
+        name:
+          fallbackOverrides?.name ||
+          fbUser.displayName ||
+          (fbUser.phoneNumber ? `Student ${fbUser.phoneNumber.slice(-4)}` : '') ||
+          fbUser.email?.split('@')[0] ||
+          'Student Aspirant',
+        email: fallbackOverrides?.email ?? fbUser.email ?? '',
+        phoneNumber: fallbackOverrides?.phoneNumber ?? fbUser.phoneNumber ?? undefined,
+        username: fallbackOverrides?.username,
+        authProvider,
+        selectedExam: fallbackOverrides?.selectedExam || selectedExam || 'jee-main',
+        classGrade: 'Class 12',
+        avatarUrl: fbUser.photoURL || '',
+        streakDays: 0,
+        testsAttempted: 0,
+        averageScore: 0,
+        accuracy: 0,
+        joinedDate: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+        xp: 0,
+        level: 1,
+        rankTitle: 'Aspirant',
+        streakFreezes: 0,
+        claimedDailyChest: false,
+      };
+      await syncUserProfileToFirestore(profile);
+    }
+    setCurrentUser(profile);
+    if (profile.selectedExam) {
+      setSelectedExamState(profile.selectedExam);
+    }
+    const [cloudResults, cloudEnrollments, cloudTasks, cloudPersonalNotices] = await Promise.all([
+      fetchTestResultsFromFirestore(fbUser.uid),
+      fetchEnrollmentsFromFirestore(fbUser.uid),
+      fetchWeeklyTasksFromFirestore(fbUser.uid),
+      fetchStudentNoticesFromFirestore(fbUser.uid),
+    ]);
+    if (cloudResults && cloudResults.length > 0) setResults(cloudResults);
+    if (cloudEnrollments && cloudEnrollments.length > 0) setEnrollments(cloudEnrollments);
+    if (cloudTasks && cloudTasks.length > 0) setWeeklyTasks(cloudTasks);
+    setStudentNotices(cloudPersonalNotices || []);
+  };
+
+  const loginWithUsernameOrEmail = async (identifier: string, password: string) => {
+    setFirebaseAuthError(null);
+    const { email, username } = identifierToAuthEmail(identifier);
+    if (!email || !password) {
+      const msg = 'Please enter your username/email and password.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    setIsSyncingWithFirebase(true);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      await hydrateUserSession(cred.user, {
+        username,
+        authProvider: 'password',
+      });
+      setCurrentScreen('main');
+      setActiveTab('home');
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    } finally {
+      setIsSyncingWithFirebase(false);
+    }
+  };
+
+  const signupWithUsernameOrEmail = async (input: {
+    fullName: string;
+    username: string;
+    email?: string;
+    password: string;
+    exam: ExamType;
+  }) => {
+    setFirebaseAuthError(null);
+    const cleanName = input.fullName.trim();
+    const cleanUsername = normalizeUsername(input.username);
+    const cleanEmail = input.email?.trim().toLowerCase() || '';
+
+    if (!cleanName) {
+      const msg = 'Please enter your full name.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    if (!/^[a-z0-9_.-]{3,32}$/.test(cleanUsername)) {
+      const msg = 'Username must be 3–32 characters (letters, numbers, _, ., - only).';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    if (input.password.length < 6) {
+      const msg = 'Password must be at least 6 characters.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+
+    setIsSyncingWithFirebase(true);
+    try {
+      const available = await checkUsernameAvailable(cleanUsername);
+      if (!available) {
+        const msg = 'That username is already taken. Please choose another.';
+        setFirebaseAuthError(msg);
+        throw new Error(msg);
+      }
+
+      const authEmail = cleanEmail && cleanEmail.includes('@')
+        ? cleanEmail
+        : `${cleanUsername}@${SYNTHETIC_USERNAME_DOMAIN}`;
+
+      const cred = await createUserWithEmailAndPassword(auth, authEmail, input.password);
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+      await reserveUsernameHandle(cleanUsername, cred.user.uid).catch(err =>
+        console.debug('Username reservation skipped:', err)
+      );
+      setSelectedExamState(input.exam);
+      await hydrateUserSession(cred.user, {
+        name: cleanName,
+        email: cleanEmail || authEmail,
+        username: cleanUsername,
+        authProvider: 'password',
+        selectedExam: input.exam,
+      });
+      setCurrentScreen('main');
+      setActiveTab('home');
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    } finally {
+      setIsSyncingWithFirebase(false);
+    }
+  };
+
+  const sendPasswordReset = async (identifier: string) => {
+    setFirebaseAuthError(null);
+    const trimmed = identifier.trim();
+    if (!trimmed.includes('@')) {
+      const msg = 'Password reset emails require a registered email address (not a username-only account).';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    setIsSyncingWithFirebase(true);
+    try {
+      await sendPasswordResetEmail(auth, trimmed.toLowerCase());
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    } finally {
+      setIsSyncingWithFirebase(false);
+    }
+  };
+
+  const sendMobileOtp = async (phoneE164: string, recaptchaContainerId: string) => {
+    setFirebaseAuthError(null);
+    const cleanPhone = phoneE164.replace(/\s+/g, '');
+    if (!/^\+[1-9]\d{7,14}$/.test(cleanPhone)) {
+      const msg = 'Please enter a valid mobile number (e.g. 10-digit Indian number).';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    setIsSyncingWithFirebase(true);
+    try {
+      if (recaptchaRef.current) {
+        try {
+          recaptchaRef.current.clear();
+        } catch {
+          // ignore cleanup failure
+        }
+        recaptchaRef.current = null;
+      }
+      const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+        size: 'invisible',
+      });
+      recaptchaRef.current = verifier;
+      const confirmation = await signInWithPhoneNumber(auth, cleanPhone, verifier);
+      otpConfirmationRef.current = confirmation;
+    } catch (err) {
+      if (recaptchaRef.current) {
+        try {
+          recaptchaRef.current.clear();
+        } catch {
+          // ignore
+        }
+        recaptchaRef.current = null;
+      }
+      const msg = formatFirebaseAuthError(err);
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    } finally {
+      setIsSyncingWithFirebase(false);
+    }
+  };
+
+  const verifyMobileOtp = async (code: string, displayName?: string) => {
+    setFirebaseAuthError(null);
+    const confirmation = otpConfirmationRef.current;
+    if (!confirmation) {
+      const msg = 'Please request an OTP first.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    const cleanCode = code.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      const msg = 'Please enter the 6-digit OTP sent to your mobile number.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    setIsSyncingWithFirebase(true);
+    try {
+      const cred = await confirmation.confirm(cleanCode);
+      if (displayName?.trim()) {
+        await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
+      }
+      otpConfirmationRef.current = null;
+      await hydrateUserSession(cred.user, {
+        name: displayName?.trim() || undefined,
+        phoneNumber: cred.user.phoneNumber || undefined,
+        authProvider: 'phone',
+      });
+      setCurrentScreen('main');
+      setActiveTab('home');
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    } finally {
+      setIsSyncingWithFirebase(false);
+    }
+  };
+
+  const markStudentNoticeAsRead = (noticeId: string) => {
+    setStudentNotices(prev => prev.map(n => (n.id === noticeId ? { ...n, isRead: true } : n)));
+    if (currentUser && auth.currentUser && auth.currentUser.uid === currentUser.id) {
+      markStudentNoticeRead(currentUser.id, noticeId).catch(() => {});
     }
   };
 
@@ -586,7 +945,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const logout = () => {
     fbSignOut(auth).catch(err => console.debug('Sign out error:', err));
+    otpConfirmationRef.current = null;
     setCurrentUser(null);
+    setStudentNotices([]);
     setCurrentScreen('login');
   };
 
@@ -1066,16 +1427,43 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const enrollInCourse = async (
     course: ManagedCourse,
-    paymentMethod: 'free' | 'upi' | 'card' | 'demo'
+    paymentMethod: PaymentMethod,
+    options?: {
+      couponCode?: string;
+      discountApplied?: number;
+      pricePaid?: number;
+      originalPrice?: number;
+      status?: 'active' | 'pending';
+      paymentId?: string;
+      gatewayOrderId?: string;
+      utrNumber?: string;
+    }
   ): Promise<CourseEnrollment> => {
     const userId = currentUser?.id || 'usr_guest';
+    const isCourseFree = course.isFree || course.price <= 0;
+    const baseMrp = isCourseFree ? 0 : Math.max(course.price, course.originalPrice || course.price);
+    const computedPaid = isCourseFree
+      ? 0
+      : Math.max(0, Math.round(options?.pricePaid ?? course.price));
+    const originalPrice = isCourseFree ? 0 : Math.max(baseMrp, options?.originalPrice ?? baseMrp);
+    const discountApplied = Math.max(0, Math.round(options?.discountApplied ?? originalPrice - computedPaid));
+    const cleanCoupon = options?.couponCode?.trim().toUpperCase().slice(0, 32) || undefined;
+    const resolvedStatus: 'active' | 'pending' = isCourseFree ? 'active' : options?.status || 'active';
+
     const enrollment: CourseEnrollment = {
       courseId: course.id,
       userId,
       courseTitle: course.title,
       examId: course.examId,
-      pricePaid: course.isFree ? 0 : course.price,
-      paymentMethod: course.isFree ? 'free' : paymentMethod,
+      pricePaid: computedPaid,
+      originalPrice,
+      discountApplied,
+      couponCode: cleanCoupon,
+      status: resolvedStatus,
+      paymentMethod: isCourseFree ? 'free' : paymentMethod,
+      paymentId: options?.paymentId?.trim().slice(0, 120) || undefined,
+      gatewayOrderId: options?.gatewayOrderId?.trim().slice(0, 120) || undefined,
+      utrNumber: options?.utrNumber?.trim().slice(0, 64) || undefined,
       enrolledAt: new Date().toISOString(),
     };
     setEnrollments(prev => {
@@ -1086,6 +1474,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       await enrollCourseInFirestore(userId, enrollment).catch(err =>
         console.debug('Enrollment sync error:', err)
       );
+      await createOrderRecord({
+        courseId: course.id,
+        userId,
+        studentName: currentUser?.name || auth.currentUser.displayName || 'Student',
+        studentEmail: currentUser?.email || auth.currentUser.email || undefined,
+        courseTitle: course.title,
+        examId: course.examId,
+        originalPrice,
+        discountApplied,
+        pricePaid: computedPaid,
+        couponCode: cleanCoupon,
+        paymentMethod: enrollment.paymentMethod,
+        paymentId: enrollment.paymentId,
+        gatewayOrderId: enrollment.gatewayOrderId,
+        utrNumber: enrollment.utrNumber,
+        status: resolvedStatus,
+      }).catch(err => console.debug('Order sync error:', err));
     }
     return enrollment;
   };
@@ -1279,6 +1684,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         enrollments,
         weeklyTasks,
         announcements,
+        studentNotices,
+        markStudentNoticeAsRead,
         cloudExamSchedules,
         refreshCloudCatalog,
         enrollInCourse,
@@ -1289,6 +1696,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         awardTimeBasedXp,
         skipActiveTest,
         signInWithGoogle,
+        loginWithUsernameOrEmail,
+        signupWithUsernameOrEmail,
+        sendPasswordReset,
+        sendMobileOtp,
+        verifyMobileOtp,
+        clearAuthError,
         claimDailyChallenge,
         claimDailyChest,
         incrementChallengeProgress,

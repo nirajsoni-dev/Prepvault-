@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Logo } from '../common/Logo';
 import { EXAMS_LIST } from '../../data/mockData';
@@ -14,81 +14,177 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  Smartphone,
+  AtSign,
+  KeyRound,
 } from 'lucide-react';
+
+type LoginMethodTab = 'otp' | 'password';
 
 export const AuthScreens: React.FC = () => {
   const {
     currentScreen,
     setCurrentScreen,
-    login,
-    signup,
     selectedExam,
     signInWithGoogle,
+    loginWithUsernameOrEmail,
+    signupWithUsernameOrEmail,
+    sendPasswordReset,
+    sendMobileOtp,
+    verifyMobileOtp,
+    clearAuthError,
     isSyncingWithFirebase,
     firebaseAuthError,
   } = useApp();
 
-  const [loginEmail, setLoginEmail] = useState('');
+  const [loginTab, setLoginTab] = useState<LoginMethodTab>('password');
+
+  // Username / Email + Password state
+  const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
 
+  // Mobile OTP state
+  const [countryCode, setCountryCode] = useState('+91');
+  const [phoneDigits, setPhoneDigits] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpDisplayName, setOtpDisplayName] = useState('');
+  const [resendTimer, setResendTimer] = useState(0);
+
+  // Signup state
   const [fullName, setFullName] = useState('');
+  const [signupUsername, setSignupUsername] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [targetExam, setTargetExam] = useState<ExamType>(selectedExam || 'jee-main');
-  const [showSignupPassword] = useState(false);
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
 
+  // Forgot password state
   const [resetEmail, setResetEmail] = useState('');
   const [resetSent, setResetSent] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (resendTimer <= 0) return;
+    const t = setTimeout(() => setResendTimer(prev => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendTimer]);
+
+  const switchScreen = (next: 'login' | 'signup' | 'forgot_password') => {
+    setErrorMsg(null);
+    clearAuthError();
+    setCurrentScreen(next);
+  };
+
+  const handlePasswordLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!loginEmail.trim()) {
-      setErrorMsg('Please enter your email');
+    if (!loginIdentifier.trim()) {
+      setErrorMsg('Please enter your username or email.');
       return;
     }
     if (!loginPassword) {
-      setErrorMsg('Please enter your password');
+      setErrorMsg('Please enter your password.');
       return;
     }
     setErrorMsg(null);
-    login(loginEmail);
+    try {
+      await loginWithUsernameOrEmail(loginIdentifier, loginPassword);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to sign in.');
+    }
   };
 
-  const handleSignupSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!fullName.trim()) {
-      setErrorMsg('Please enter your full name');
+  const handleSendOtp = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const digits = phoneDigits.replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 13) {
+      setErrorMsg('Please enter a valid mobile number (e.g. 10 digits).');
       return;
     }
-    if (!signupEmail.trim() || !signupEmail.includes('@')) {
-      setErrorMsg('Please enter a valid email address');
+    setErrorMsg(null);
+    const fullE164 = `${countryCode}${digits}`;
+    try {
+      await sendMobileOtp(fullE164, 'recaptcha-container');
+      setOtpSent(true);
+      setOtpCode('');
+      setResendTimer(45);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not send OTP.');
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanOtp = otpCode.replace(/\D/g, '');
+    if (cleanOtp.length !== 6) {
+      setErrorMsg('Enter the 6-digit OTP sent to your phone.');
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      await verifyMobileOtp(cleanOtp, otpDisplayName.trim() || undefined);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'OTP verification failed.');
+    }
+  };
+
+  const handleSignupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fullName.trim()) {
+      setErrorMsg('Please enter your full name.');
+      return;
+    }
+    const cleanHandle = signupUsername.trim().toLowerCase().replace(/^@/, '');
+    if (!/^[a-z0-9_.-]{3,32}$/.test(cleanHandle)) {
+      setErrorMsg('Username must be 3–32 characters using letters, numbers, _, ., or -.');
+      return;
+    }
+    if (signupEmail.trim() && !signupEmail.includes('@')) {
+      setErrorMsg('Please enter a valid email address or leave email blank.');
       return;
     }
     if (signupPassword.length < 6) {
-      setErrorMsg('Password must be at least 6 characters');
+      setErrorMsg('Password must be at least 6 characters.');
       return;
     }
     if (signupPassword !== confirmPassword) {
-      setErrorMsg('Passwords do not match');
+      setErrorMsg('Passwords do not match.');
       return;
     }
     setErrorMsg(null);
-    signup(fullName, signupEmail, targetExam);
+    try {
+      await signupWithUsernameOrEmail({
+        fullName,
+        username: cleanHandle,
+        email: signupEmail.trim() || undefined,
+        password: signupPassword,
+        exam: targetExam,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not create account.');
+    }
   };
 
-  const handleResetSubmit = (e: React.FormEvent) => {
+  const handleResetSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetEmail.trim() || !resetEmail.includes('@')) {
-      setErrorMsg('Please enter a valid email address');
+      setErrorMsg('Please enter the email address linked to your account.');
       return;
     }
     setErrorMsg(null);
-    setResetSent(true);
+    try {
+      await sendPasswordReset(resetEmail);
+      setResetSent(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not send reset email.');
+    }
   };
+
+  const displayError = errorMsg || firebaseAuthError;
 
   return (
     <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12 bg-white">
@@ -98,29 +194,35 @@ export const AuthScreens: React.FC = () => {
           <Logo size="md" />
         </div>
 
+        {/* Invisible reCAPTCHA mount target for Firebase Phone OTP */}
+        <div id="recaptcha-container" />
+
         <div className="w-full max-w-sm mx-auto my-auto py-8">
-          {(errorMsg || firebaseAuthError) && (
+          {displayError && (
             <div className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-rose-800 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg || firebaseAuthError}</span>
+              <span>{displayError}</span>
             </div>
           )}
 
           {/* LOGIN */}
           {currentScreen === 'login' && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               <div className="space-y-1.5">
                 <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900">
                   Welcome back
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Sign in to access your synced mock tests and progress.
+                  Sign in with Google, mobile OTP, or username & password.
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={() => signInWithGoogle()}
+                onClick={() => {
+                  setErrorMsg(null);
+                  signInWithGoogle();
+                }}
                 disabled={isSyncingWithFirebase}
                 className="w-full py-3 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold rounded-xl text-xs flex items-center justify-center gap-2.5 border border-slate-200 transition-colors disabled:opacity-60 cursor-pointer"
               >
@@ -142,72 +244,240 @@ export const AuthScreens: React.FC = () => {
                   <div className="w-full border-t border-slate-200" />
                 </div>
                 <div className="relative flex justify-center text-xs text-slate-400">
-                  <span className="bg-[#F6F7F9] px-3">or email</span>
+                  <span className="bg-[#F6F7F9] px-3">or sign in with</span>
                 </div>
               </div>
 
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">Email</label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="email"
-                      value={loginEmail}
-                      onChange={e => setLoginEmail(e.target.value)}
-                      placeholder="student@example.com"
-                      className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:border-emerald-500 text-slate-900"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-slate-700">Password</label>
-                    <button
-                      type="button"
-                      onClick={() => { setErrorMsg(null); setCurrentScreen('forgot_password'); }}
-                      className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
-                    >
-                      Forgot?
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showLoginPassword ? 'text' : 'password'}
-                      value={loginPassword}
-                      onChange={e => setLoginPassword(e.target.value)}
-                      placeholder="Enter password"
-                      className="w-full pl-10 pr-10 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:border-emerald-500 text-slate-900"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowLoginPassword(!showLoginPassword)}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                      aria-label="Toggle password visibility"
-                    >
-                      {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
+              {/* Method switcher */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-xl">
                 <button
-                  type="submit"
-                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  type="button"
+                  onClick={() => {
+                    setLoginTab('otp');
+                    setErrorMsg(null);
+                    clearAuthError();
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    loginTab === 'otp'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  Sign in
-                  <ArrowRight className="w-4 h-4" />
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Mobile OTP
                 </button>
-              </form>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginTab('password');
+                    setErrorMsg(null);
+                    clearAuthError();
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    loginTab === 'password'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Username / Password
+                </button>
+              </div>
+
+              {/* MOBILE OTP TAB */}
+              {loginTab === 'otp' && (
+                <div className="space-y-4">
+                  {!otpSent ? (
+                    <form onSubmit={handleSendOtp} className="space-y-4">
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Mobile number
+                        </label>
+                        <div className="flex gap-2">
+                          <select
+                            value={countryCode}
+                            onChange={e => setCountryCode(e.target.value)}
+                            aria-label="Country code"
+                            className="w-20 px-2.5 py-2.5 text-sm font-mono bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                          >
+                            <option value="+91">+91</option>
+                            <option value="+1">+1</option>
+                            <option value="+44">+44</option>
+                            <option value="+971">+971</option>
+                          </select>
+                          <div className="relative flex-1">
+                            <Smartphone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="tel"
+                              inputMode="numeric"
+                              value={phoneDigits}
+                              onChange={e => setPhoneDigits(e.target.value.replace(/[^\d]/g, '').slice(0, 12))}
+                              placeholder="9876543210"
+                              className="w-full pl-10 pr-4 py-2.5 text-sm font-mono bg-white border border-slate-200 rounded-xl focus:border-emerald-500 focus:outline-none text-slate-900"
+                              required
+                            />
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          We will send a 6-digit verification code via SMS.
+                        </p>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isSyncingWithFirebase}
+                        className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {isSyncingWithFirebase ? 'Sending OTP...' : 'Send OTP'}
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleVerifyOtp} className="space-y-4">
+                      <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-xs text-emerald-900">
+                        <span className="font-mono font-semibold">
+                          OTP sent to {countryCode} {phoneDigits}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOtpSent(false);
+                            setOtpCode('');
+                            setErrorMsg(null);
+                          }}
+                          className="text-emerald-700 font-semibold hover:underline cursor-pointer"
+                        >
+                          Change
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          6-digit OTP
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={otpCode}
+                          onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          placeholder="• • • • • •"
+                          className="w-full px-4 py-2.5 text-center tracking-[0.45em] font-mono text-lg font-bold bg-white border border-slate-200 rounded-xl focus:border-emerald-500 focus:outline-none text-slate-900"
+                          required
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Your name <span className="font-normal text-slate-400">(for new accounts)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={otpDisplayName}
+                          onChange={e => setOtpDisplayName(e.target.value)}
+                          placeholder="Optional"
+                          className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:border-emerald-500 focus:outline-none text-slate-900"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isSyncingWithFirebase}
+                        className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {isSyncingWithFirebase ? 'Verifying...' : 'Verify & Sign In'}
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+
+                      <div className="text-center text-xs text-slate-500">
+                        {resendTimer > 0 ? (
+                          <span>Resend OTP in <strong className="font-mono text-slate-800">{resendTimer}s</strong></span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSendOtp()}
+                            disabled={isSyncingWithFirebase}
+                            className="font-semibold text-emerald-700 hover:underline cursor-pointer"
+                          >
+                            Resend OTP
+                          </button>
+                        )}
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {/* USERNAME / EMAIL + PASSWORD TAB */}
+              {loginTab === 'password' && (
+                <form onSubmit={handlePasswordLoginSubmit} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Username or email
+                    </label>
+                    <div className="relative">
+                      <AtSign className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        value={loginIdentifier}
+                        onChange={e => setLoginIdentifier(e.target.value)}
+                        placeholder="rahul_jee or student@example.com"
+                        className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:border-emerald-500 focus:outline-none text-slate-900"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-700">Password</label>
+                      <button
+                        type="button"
+                        onClick={() => switchScreen('forgot_password')}
+                        className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Forgot?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showLoginPassword ? 'text' : 'password'}
+                        value={loginPassword}
+                        onChange={e => setLoginPassword(e.target.value)}
+                        placeholder="Enter password"
+                        className="w-full pl-10 pr-10 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:border-emerald-500 focus:outline-none text-slate-900"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLoginPassword(!showLoginPassword)}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        aria-label="Toggle password visibility"
+                      >
+                        {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSyncingWithFirebase}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {isSyncingWithFirebase ? 'Signing in...' : 'Sign in'}
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </form>
+              )}
 
               <p className="text-center text-xs text-slate-500">
                 New to PrepVault?{' '}
                 <button
                   type="button"
-                  onClick={() => { setErrorMsg(null); setCurrentScreen('signup'); }}
+                  onClick={() => switchScreen('signup')}
                   className="font-semibold text-emerald-700 hover:underline cursor-pointer"
                 >
                   Create account
@@ -218,13 +488,13 @@ export const AuthScreens: React.FC = () => {
 
           {/* SIGNUP */}
           {currentScreen === 'signup' && (
-            <div className="space-y-5">
-              <div className="space-y-1.5">
+            <div className="space-y-4">
+              <div className="space-y-1">
                 <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900">
                   Create account
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Choose your target exam and begin practicing.
+                  Pick a unique username and start preparing right away.
                 </p>
               </div>
 
@@ -237,7 +507,7 @@ export const AuthScreens: React.FC = () => {
                 <span>{isSyncingWithFirebase ? 'Connecting...' : 'Sign up with Google'}</span>
               </button>
 
-              <form onSubmit={handleSignupSubmit} className="space-y-3.5">
+              <form onSubmit={handleSignupSubmit} className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Full name</label>
                   <div className="relative">
@@ -247,14 +517,35 @@ export const AuthScreens: React.FC = () => {
                       value={fullName}
                       onChange={e => setFullName(e.target.value)}
                       placeholder="Aryan Sharma"
-                      className="w-full pl-10 pr-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
+                      className="w-full pl-10 pr-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                       required
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Username <span className="font-normal text-slate-400">(lowercase, unique)</span>
+                  </label>
+                  <div className="relative">
+                    <AtSign className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      value={signupUsername}
+                      onChange={e => setSignupUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 32))}
+                      placeholder="aryan_jee26"
+                      className="w-full pl-10 pr-3 py-2.5 text-sm font-mono bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email <span className="font-normal text-slate-400">(optional, for password reset)</span>
+                  </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
@@ -262,8 +553,7 @@ export const AuthScreens: React.FC = () => {
                       value={signupEmail}
                       onChange={e => setSignupEmail(e.target.value)}
                       placeholder="student@example.com"
-                      className="w-full pl-10 pr-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
-                      required
+                      className="w-full pl-10 pr-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -275,7 +565,7 @@ export const AuthScreens: React.FC = () => {
                     <select
                       value={targetExam}
                       onChange={e => setTargetExam(e.target.value as ExamType)}
-                      className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
+                      className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                     >
                       {EXAMS_LIST.map(exam => (
                         <option key={exam.id} value={exam.id}>
@@ -289,14 +579,24 @@ export const AuthScreens: React.FC = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
-                    <input
-                      type={showSignupPassword ? 'text' : 'password'}
-                      value={signupPassword}
-                      onChange={e => setSignupPassword(e.target.value)}
-                      placeholder="Min 6 chars"
-                      className="w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
-                      required
-                    />
+                    <div className="relative">
+                      <input
+                        type={showSignupPassword ? 'text' : 'password'}
+                        value={signupPassword}
+                        onChange={e => setSignupPassword(e.target.value)}
+                        placeholder="Min 6 chars"
+                        className="w-full px-3 pr-9 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSignupPassword(!showSignupPassword)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        aria-label="Toggle password"
+                      >
+                        {showSignupPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Confirm</label>
@@ -305,7 +605,7 @@ export const AuthScreens: React.FC = () => {
                       value={confirmPassword}
                       onChange={e => setConfirmPassword(e.target.value)}
                       placeholder="Re-type"
-                      className="w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
+                      className="w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                       required
                     />
                   </div>
@@ -313,9 +613,10 @@ export const AuthScreens: React.FC = () => {
 
                 <button
                   type="submit"
-                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  disabled={isSyncingWithFirebase}
+                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  Create account
+                  {isSyncingWithFirebase ? 'Creating account...' : 'Create account'}
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
@@ -324,7 +625,7 @@ export const AuthScreens: React.FC = () => {
                 Already have an account?{' '}
                 <button
                   type="button"
-                  onClick={() => { setErrorMsg(null); setCurrentScreen('login'); }}
+                  onClick={() => switchScreen('login')}
                   className="font-semibold text-emerald-700 hover:underline cursor-pointer"
                 >
                   Sign in
@@ -341,20 +642,23 @@ export const AuthScreens: React.FC = () => {
                   Reset password
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Enter your email to receive recovery instructions.
+                  Enter your registered email to receive a password reset link.
                 </p>
               </div>
 
               {resetSent ? (
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-3">
                   <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-                  <h2 className="font-display text-base font-bold text-slate-900">Instructions sent</h2>
+                  <h2 className="font-display text-base font-bold text-slate-900">Reset email sent</h2>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    Check <strong className="text-slate-800">{resetEmail}</strong> to finish resetting your password.
+                    Check <strong className="text-slate-800">{resetEmail}</strong> (and spam folder) to reset your password.
                   </p>
                   <button
                     type="button"
-                    onClick={() => { setResetSent(false); setCurrentScreen('login'); }}
+                    onClick={() => {
+                      setResetSent(false);
+                      switchScreen('login');
+                    }}
                     className="w-full py-2.5 bg-slate-900 text-white text-xs font-semibold rounded-xl cursor-pointer"
                   >
                     Back to sign in
@@ -369,19 +673,20 @@ export const AuthScreens: React.FC = () => {
                       value={resetEmail}
                       onChange={e => setResetEmail(e.target.value)}
                       placeholder="student@example.com"
-                      className="w-full px-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
+                      className="w-full px-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                       required
                     />
                   </div>
                   <button
                     type="submit"
-                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm cursor-pointer"
+                    disabled={isSyncingWithFirebase}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm cursor-pointer disabled:opacity-60"
                   >
-                    Send instructions
+                    {isSyncingWithFirebase ? 'Sending...' : 'Send reset link'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setErrorMsg(null); setCurrentScreen('login'); }}
+                    onClick={() => switchScreen('login')}
                     className="w-full py-2 text-xs text-slate-500 hover:text-slate-900 font-medium cursor-pointer"
                   >
                     Back to sign in

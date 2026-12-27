@@ -31,10 +31,23 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Install Android SDK platform 35 and accept licenses
+        shell: bash
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          else
+            echo "::warning::sdkmanager not found; continuing with preinstalled SDK."
+          fi
+
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
 
       - name: Build web app
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://ais-pre-le3es5y2q366vbxgrpxlig-308298105200.asia-southeast1.run.app' }}
         run: npm run build
 
       - name: Install Capacitor CLI and Android platform
@@ -49,14 +62,85 @@ jobs:
       - name: Sync web build into Android project
         run: npx cap sync android
 
-      - name: Accept Android SDK licenses
+      - name: Configure Android permissions and launcher icons
         shell: bash
         run: |
-          if command -v sdkmanager >/dev/null 2>&1; then
-            yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          fi
+          python3 - <<'PY'
+          import os, re, shutil, subprocess
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as f:
+                  xml = f.read()
+
+              required_perms = [
+                  "android.permission.INTERNET",
+                  "android.permission.ACCESS_NETWORK_STATE",
+                  "android.permission.CAMERA",
+                  "android.permission.RECORD_AUDIO",
+                  "android.permission.MODIFY_AUDIO_SETTINGS",
+              ]
+              additions = [
+                  f'    <uses-permission android:name="{perm}" />'
+                  for perm in required_perms
+                  if f'android:name="{perm}"' not in xml
+              ]
+              if additions:
+                  xml = xml.replace("</manifest>", "\n".join(additions) + "\n</manifest>")
+
+              if 'android:usesCleartextTraffic=' not in xml:
+                  xml = xml.replace(
+                      "<application",
+                      '<application android:usesCleartextTraffic="false"',
+                      1,
+                  )
+
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(xml)
+              print("Patched AndroidManifest.xml with permissions:", len(additions))
+
+          bg_xml_path = "android/app/src/main/res/values/ic_launcher_background.xml"
+          if os.path.exists(bg_xml_path):
+              with open(bg_xml_path, "w", encoding="utf-8") as f:
+                  f.write(
+                      '<?xml version="1.0" encoding="utf-8"?>\n'
+                      '<resources>\n'
+                      '    <color name="ic_launcher_background">#0F172A</color>\n'
+                      '</resources>\n'
+                  )
+
+          src_icon = "public/pwa-512x512.png"
+          src_mask = "public/pwa-maskable-512x512.png"
+          if shutil.which("convert") and os.path.exists(src_icon):
+              densities = {
+                  "mipmap-mdpi": (48, 108),
+                  "mipmap-hdpi": (72, 162),
+                  "mipmap-xhdpi": (96, 216),
+                  "mipmap-xxhdpi": (144, 324),
+                  "mipmap-xxxhdpi": (192, 432),
+              }
+              for folder, (legacy_px, fg_px) in densities.items():
+                  out_dir = os.path.join("android/app/src/main/res", folder)
+                  if not os.path.isdir(out_dir):
+                      continue
+                  for name in ("ic_launcher.png", "ic_launcher_round.png"):
+                      subprocess.run(
+                          ["convert", src_icon, "-resize", f"{legacy_px}x{legacy_px}", os.path.join(out_dir, name)],
+                          check=False,
+                      )
+                  if os.path.exists(src_mask):
+                      subprocess.run(
+                          ["convert", src_mask, "-resize", f"{fg_px}x{fg_px}", os.path.join(out_dir, "ic_launcher_foreground.png")],
+                          check=False,
+                      )
+              print("Updated Android launcher icons.")
+          else:
+              print("Skipping launcher icon resize (convert or source PNG missing).")
+          PY
 
       - name: Build Debug APK
+        env:
+          GRADLE_OPTS: -Xmx2048m
         run: |
           cd android
           chmod +x gradlew

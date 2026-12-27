@@ -57,6 +57,23 @@ service cloud.firestore {
       return val is string && val in ['physics', 'chemistry', 'mathematics', 'biology', 'english', 'reasoning', 'general-awareness'];
     }
 
+    function isValidCourseSubject(val) {
+      return val is string && val.size() >= 1 && val.size() <= 60 && val.matches('^[a-zA-Z0-9_\\- ]+$');
+    }
+
+    function isValidExamIdsList(items) {
+      return items is list &&
+             items.size() >= 1 &&
+             items.size() <= 7 &&
+             isValidExamId(items[0]);
+    }
+
+    function isValidCourseSubjectsList(items) {
+      return items is list &&
+             items.size() <= 20 &&
+             (items.size() == 0 || isValidCourseSubject(items[0]));
+    }
+
     function isValidDifficulty(val) {
       return val is string && val in ['Easy', 'Moderate', 'Hard'];
     }
@@ -83,14 +100,18 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.keys().hasAll(['id', 'name', 'email']) &&
              data.keys().hasOnly([
-               'id', 'name', 'email', 'selectedExam', 'classGrade', 'avatarUrl',
+               'id', 'name', 'email', 'phoneNumber', 'username', 'authProvider',
+               'selectedExam', 'classGrade', 'avatarUrl',
                'streakDays', 'testsAttempted', 'averageScore', 'accuracy',
                'joinedDate', 'xp', 'level', 'rankTitle', 'streakFreezes',
                'claimedDailyChest', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) &&
              isValidStringBounds(data.name, 1, 100) &&
-             isValidStringBounds(data.email, 3, 150) &&
+             isValidStringBounds(data.email, 0, 150) &&
+             (!('phoneNumber' in data) || isValidStringBounds(data.phoneNumber, 0, 25)) &&
+             (!('username' in data) || isValidStringBounds(data.username, 0, 32)) &&
+             (!('authProvider' in data) || (data.authProvider is string && data.authProvider in ['google', 'phone', 'password'])) &&
              (!('selectedExam' in data) || isValidStringBounds(data.selectedExam, 1, 50)) &&
              (!('classGrade' in data) || isValidStringBounds(data.classGrade, 1, 50)) &&
              (!('avatarUrl' in data) || isValidStringBounds(data.avatarUrl, 0, 500)) &&
@@ -106,6 +127,57 @@ service cloud.firestore {
              (!('claimedDailyChest' in data) || data.claimedDailyChest is bool) &&
              (!('createdAt' in data) || isValidStringBounds(data.createdAt, 0, 100)) &&
              (!('updatedAt' in data) || isValidStringBounds(data.updatedAt, 0, 100));
+    }
+
+    function isValidUsernameHandle(data, username) {
+      return data.keys().hasAll(['username', 'userId', 'createdAt']) &&
+             data.keys().hasOnly(['username', 'userId', 'createdAt']) &&
+             data.username is string && data.username == username &&
+             data.username.size() >= 3 && data.username.size() <= 24 &&
+             data.username.matches('^[a-z0-9_]+$') &&
+             isValidId(data.userId) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidBatchNotice(data, courseId, noticeId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'title', 'message', 'priority',
+               'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'title', 'message', 'priority',
+               'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == noticeId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidStringBounds(data.title, 2, 120) &&
+             isValidStringBounds(data.message, 2, 600) &&
+             data.priority is string && data.priority in ['info', 'important', 'urgent'] &&
+             data.isActive is bool &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidStudentNotice(data, userId, noticeId) {
+      return data.keys().hasAll([
+               'id', 'userId', 'title', 'message', 'priority',
+               'isRead', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'userId', 'title', 'message', 'priority',
+               'isRead', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == noticeId &&
+             isValidId(data.userId) && data.userId == userId &&
+             isValidStringBounds(data.title, 2, 120) &&
+             isValidStringBounds(data.message, 2, 600) &&
+             data.priority is string && data.priority in ['info', 'important', 'urgent'] &&
+             data.isRead is bool &&
+             data.isActive is bool &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
     }
 
     function isValidTestResult(data) {
@@ -144,14 +216,57 @@ service cloud.firestore {
 
     function isValidEnrollment(data, userId, courseId) {
       return data.keys().hasAll(['courseId', 'userId', 'courseTitle', 'examId', 'pricePaid', 'paymentMethod', 'enrolledAt']) &&
-             data.keys().hasOnly(['courseId', 'userId', 'courseTitle', 'examId', 'pricePaid', 'paymentMethod', 'enrolledAt']) &&
+             data.keys().hasOnly([
+               'courseId', 'userId', 'courseTitle', 'examId', 'pricePaid',
+               'originalPrice', 'discountApplied', 'couponCode',
+               'paymentId', 'gatewayOrderId', 'utrNumber',
+               'status', 'paymentMethod', 'enrolledAt'
+             ]) &&
              isValidId(data.courseId) && data.courseId == courseId &&
              isValidId(data.userId) && data.userId == userId &&
              isValidStringBounds(data.courseTitle, 1, 160) &&
              isValidExamId(data.examId) &&
              data.pricePaid is number && data.pricePaid >= 0 && data.pricePaid <= 500000 &&
-             data.paymentMethod is string && data.paymentMethod in ['free', 'upi', 'card', 'demo'] &&
+             (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 500000)) &&
+             (!('discountApplied' in data) || (data.discountApplied is number && data.discountApplied >= 0 && data.discountApplied <= 500000)) &&
+             (!('couponCode' in data) || isValidStringBounds(data.couponCode, 0, 32)) &&
+             (!('paymentId' in data) || isValidStringBounds(data.paymentId, 0, 120)) &&
+             (!('gatewayOrderId' in data) || isValidStringBounds(data.gatewayOrderId, 0, 120)) &&
+             (!('utrNumber' in data) || isValidStringBounds(data.utrNumber, 0, 64)) &&
+             (!('status' in data) || (data.status is string && data.status in ['active', 'pending', 'revoked'])) &&
+             data.paymentMethod is string && data.paymentMethod in ['free', 'razorpay', 'upi', 'card', 'manual', 'demo'] &&
              isValidStringBounds(data.enrolledAt, 1, 100);
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'userId', 'studentName', 'courseTitle', 'examId',
+               'originalPrice', 'discountApplied', 'pricePaid', 'paymentMethod',
+               'status', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'userId', 'studentName', 'studentEmail', 'courseTitle', 'examId',
+               'originalPrice', 'discountApplied', 'pricePaid', 'couponCode',
+               'paymentId', 'gatewayOrderId', 'utrNumber',
+               'paymentMethod', 'status', 'createdAt'
+             ]) &&
+             isValidId(data.id) && data.id == orderId &&
+             isValidId(data.courseId) &&
+             isValidId(data.userId) &&
+             isValidStringBounds(data.studentName, 1, 100) &&
+             (!('studentEmail' in data) || isValidStringBounds(data.studentEmail, 0, 150)) &&
+             isValidStringBounds(data.courseTitle, 1, 160) &&
+             isValidExamId(data.examId) &&
+             data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 500000 &&
+             data.discountApplied is number && data.discountApplied >= 0 && data.discountApplied <= 500000 &&
+             data.pricePaid is number && data.pricePaid >= 0 && data.pricePaid <= 500000 &&
+             (!('couponCode' in data) || isValidStringBounds(data.couponCode, 0, 32)) &&
+             (!('paymentId' in data) || isValidStringBounds(data.paymentId, 0, 120)) &&
+             (!('gatewayOrderId' in data) || isValidStringBounds(data.gatewayOrderId, 0, 120)) &&
+             (!('utrNumber' in data) || isValidStringBounds(data.utrNumber, 0, 64)) &&
+             data.paymentMethod is string && data.paymentMethod in ['free', 'razorpay', 'upi', 'card', 'manual', 'demo'] &&
+             data.status is string && data.status in ['active', 'pending', 'revoked'] &&
+             data.createdAt is timestamp;
     }
 
     function isValidWeeklyTask(data, userId, taskId) {
@@ -318,18 +433,29 @@ service cloud.firestore {
                'isPublished', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'id', 'title', 'description', 'courseType', 'examId',
-               'price', 'isFree', 'durationLabel', 'highlights',
-               'isPublished', 'createdBy', 'createdAt', 'updatedAt'
+               'id', 'title', 'description', 'courseType', 'examId', 'examIds', 'subjects',
+               'price', 'originalPrice', 'isFree', 'durationLabel',
+               'batchTag', 'teacherSubtitle', 'upiId', 'couponCode',
+               'couponDiscountPercent', 'enrollmentsEnabled',
+               'highlights', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == courseId &&
              isValidStringBounds(data.title, 2, 140) &&
              isValidStringBounds(data.description, 0, 600) &&
              data.courseType is string && data.courseType in ['test-series', 'full-course', 'crash-course', 'revision', 'other'] &&
              isValidExamId(data.examId) &&
+             (!('examIds' in data) || isValidExamIdsList(data.examIds)) &&
+             (!('subjects' in data) || isValidCourseSubjectsList(data.subjects)) &&
              data.price is number && data.price >= 0 && data.price <= 500000 &&
+             (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 500000)) &&
              data.isFree is bool &&
              isValidStringBounds(data.durationLabel, 0, 60) &&
+             (!('batchTag' in data) || isValidStringBounds(data.batchTag, 0, 40)) &&
+             (!('teacherSubtitle' in data) || isValidStringBounds(data.teacherSubtitle, 0, 100)) &&
+             (!('upiId' in data) || isValidStringBounds(data.upiId, 0, 100)) &&
+             (!('couponCode' in data) || isValidStringBounds(data.couponCode, 0, 32)) &&
+             (!('couponDiscountPercent' in data) || (data.couponDiscountPercent is number && data.couponDiscountPercent >= 0 && data.couponDiscountPercent <= 90)) &&
+             (!('enrollmentsEnabled' in data) || data.enrollmentsEnabled is bool) &&
              isValidHighlightList(data.highlights) &&
              data.isPublished is bool &&
              isValidStringBounds(data.createdBy, 1, 128) &&
@@ -348,7 +474,7 @@ service cloud.firestore {
              ]) &&
              isValidId(data.id) && data.id == chapterId &&
              isValidId(data.courseId) && data.courseId == courseId &&
-             isValidSubject(data.subject) &&
+             isValidCourseSubject(data.subject) &&
              isValidStringBounds(data.title, 2, 140) &&
              data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
              isValidStringBounds(data.summary, 0, 400) &&
@@ -365,12 +491,14 @@ service cloud.firestore {
                'id', 'courseId', 'chapterId', 'subject', 'itemType',
                'title', 'orderIndex', 'body', 'url', 'durationLabel',
                'resourceKind', 'options', 'correctAnswerText',
-               'marks', 'negativeMarks', 'isPublished', 'updatedAt'
+               'marks', 'negativeMarks', 'isLive', 'liveStatus', 'broadcastMode',
+               'scheduledAt', 'teacherName', 'recordingUrl',
+               'isPublished', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == itemId &&
              isValidId(data.courseId) && data.courseId == courseId &&
              isValidId(data.chapterId) &&
-             isValidSubject(data.subject) &&
+             isValidCourseSubject(data.subject) &&
              data.itemType is string && data.itemType in ['lecture', 'note', 'resource', 'question'] &&
              isValidStringBounds(data.title, 1, 160) &&
              data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
@@ -382,7 +510,116 @@ service cloud.firestore {
              (!('correctAnswerText' in data) || isValidStringBounds(data.correctAnswerText, 0, 200)) &&
              (!('marks' in data) || (data.marks is number && data.marks >= 0 && data.marks <= 20)) &&
              (!('negativeMarks' in data) || (data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 10)) &&
+             (!('isLive' in data) || data.isLive is bool) &&
+             (!('liveStatus' in data) || (data.liveStatus is string && data.liveStatus in ['scheduled', 'live', 'ended'])) &&
+             (!('broadcastMode' in data) || (data.broadcastMode is string && data.broadcastMode in ['native', 'external'])) &&
+             (!('scheduledAt' in data) || isValidStringBounds(data.scheduledAt, 0, 40)) &&
+             (!('teacherName' in data) || isValidStringBounds(data.teacherName, 0, 100)) &&
+             (!('recordingUrl' in data) || isValidStringBounds(data.recordingUrl, 0, 600)) &&
              data.isPublished is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidLiveMessage(data, courseId, itemId, messageId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'itemId', 'senderUid',
+               'senderName', 'senderRole', 'text', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'itemId', 'senderUid',
+               'senderName', 'senderRole', 'text', 'isPinned',
+               'isDoubt', 'answerText', 'answeredBy', 'createdAt'
+             ]) &&
+             isValidId(data.id) && data.id == messageId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidId(data.itemId) && data.itemId == itemId &&
+             isValidId(data.senderUid) &&
+             isValidStringBounds(data.senderName, 1, 100) &&
+             data.senderRole is string && data.senderRole in ['student', 'teacher'] &&
+             isValidStringBounds(data.text, 1, 400) &&
+             (!('isPinned' in data) || data.isPinned is bool) &&
+             (!('isDoubt' in data) || data.isDoubt is bool) &&
+             (!('answerText' in data) || isValidStringBounds(data.answerText, 0, 500)) &&
+             (!('answeredBy' in data) || isValidStringBounds(data.answeredBy, 0, 100)) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidPollOptionsList(opts) {
+      return opts is list &&
+             opts.size() >= 2 &&
+             opts.size() <= 4 &&
+             opts[0] is map && opts[0].keys().hasAll(['id', 'text']) &&
+             isValidStringBounds(opts[0].id, 1, 16) && isValidStringBounds(opts[0].text, 1, 120);
+    }
+
+    function isValidLivePoll(data, courseId, itemId, pollId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'itemId', 'question', 'options',
+               'isActive', 'createdBy', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'itemId', 'question', 'options',
+               'isActive', 'correctOptionId', 'createdBy', 'createdAt'
+             ]) &&
+             isValidId(data.id) && data.id == pollId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidId(data.itemId) && data.itemId == itemId &&
+             isValidStringBounds(data.question, 1, 240) &&
+             isValidPollOptionsList(data.options) &&
+             data.isActive is bool &&
+             (!('correctOptionId' in data) || isValidStringBounds(data.correctOptionId, 0, 16)) &&
+             isValidId(data.createdBy) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidPollVote(data, voterUid) {
+      return data.keys().hasAll(['voterUid', 'optionId', 'votedAt']) &&
+             data.keys().hasOnly(['voterUid', 'optionId', 'votedAt']) &&
+             isValidId(data.voterUid) && data.voterUid == voterUid &&
+             isValidStringBounds(data.optionId, 1, 16) &&
+             data.votedAt is timestamp;
+    }
+
+    function isValidLiveSession(data, courseId, itemId, sessionId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'itemId', 'hostUid', 'hostName',
+               'sourceMode', 'isActive', 'viewerCount', 'micMuted',
+               'camOff', 'startedAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'itemId', 'hostUid', 'hostName',
+               'sourceMode', 'isActive', 'viewerCount', 'micMuted',
+               'camOff', 'startedAt', 'endedAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == sessionId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidId(data.itemId) && data.itemId == itemId &&
+             isValidId(data.hostUid) &&
+             isValidStringBounds(data.hostName, 1, 100) &&
+             data.sourceMode is string && data.sourceMode in ['camera', 'screen', 'board'] &&
+             data.isActive is bool &&
+             data.viewerCount is number && data.viewerCount >= 0 && data.viewerCount <= 5000 &&
+             data.micMuted is bool &&
+             data.camOff is bool &&
+             data.startedAt is timestamp &&
+             (!('endedAt' in data) || data.endedAt is timestamp) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidLivePeer(data, viewerUid) {
+      return data.keys().hasAll(['viewerUid', 'viewerName', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'viewerUid', 'viewerName', 'status', 'offerSdp', 'answerSdp',
+               'hostCandidatesJson', 'viewerCandidatesJson', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.viewerUid) && data.viewerUid == viewerUid &&
+             isValidStringBounds(data.viewerName, 1, 100) &&
+             data.status is string && data.status in ['joining', 'offered', 'answered', 'connected'] &&
+             (!('offerSdp' in data) || isValidStringBounds(data.offerSdp, 0, 24000)) &&
+             (!('answerSdp' in data) || isValidStringBounds(data.answerSdp, 0, 24000)) &&
+             (!('hostCandidatesJson' in data) || isValidStringBounds(data.hostCandidatesJson, 0, 16000)) &&
+             (!('viewerCandidatesJson' in data) || isValidStringBounds(data.viewerCandidatesJson, 0, 16000)) &&
+             data.createdAt is timestamp &&
              data.updatedAt is timestamp;
     }
 
@@ -439,19 +676,48 @@ service cloud.firestore {
                        isValidUser(incoming()) &&
                        incoming().id == existing().id && (
                          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'name', 'selectedExam', 'classGrade', 'avatarUrl',
+                           'name', 'phoneNumber', 'username', 'authProvider',
+                           'selectedExam', 'classGrade', 'avatarUrl',
                            'streakDays', 'testsAttempted', 'averageScore',
                            'accuracy', 'xp', 'level', 'rankTitle',
                            'streakFreezes', 'claimedDailyChest', 'updatedAt'
                          ])) ||
                          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'name', 'selectedExam', 'classGrade', 'avatarUrl',
+                           'name', 'phoneNumber', 'username', 'authProvider',
+                           'selectedExam', 'classGrade', 'avatarUrl',
                            'streakDays', 'testsAttempted', 'averageScore',
                            'accuracy', 'joinedDate', 'xp', 'level', 'rankTitle',
                            'streakFreezes', 'claimedDailyChest', 'updatedAt'
                          ]))
                        );
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // Direct Personal Notices (Strictly owner + admin ONLY)
+      match /notices/{noticeId} {
+        allow get: if isValidId(userId) && isValidId(noticeId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isAdmin() &&
+                         isValidId(userId) && isValidId(noticeId) &&
+                         isValidStudentNotice(incoming(), userId, noticeId) &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().createdAt == request.time &&
+                         incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(noticeId) &&
+                         isValidStudentNotice(incoming(), userId, noticeId) &&
+                         incoming().id == existing().id &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt == request.time && (
+                           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'message', 'priority', 'isRead', 'isActive', 'updatedAt'
+                           ])) ||
+                           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                             'isRead', 'updatedAt'
+                           ]))
+                         );
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(noticeId);
+      }
 
       match /testResults/{resultId} {
         allow get: if isValidId(userId) && isValidId(resultId) && (isOwner(userId) || isAdmin());
@@ -495,7 +761,7 @@ service cloud.firestore {
         allow get: if isValidId(userId) && isValidId(courseId) && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(courseId) &&
-                         isOwner(userId) &&
+                         (isOwner(userId) || isAdmin()) &&
                          isValidEnrollment(incoming(), userId, courseId);
         allow update: if isAdmin() &&
                          isValidId(userId) && isValidId(courseId) &&
@@ -522,6 +788,20 @@ service cloud.firestore {
                          );
         allow delete: if isValidId(userId) && isValidId(taskId) && (isOwner(userId) || isAdmin());
       }
+    }
+
+    // =========================================================================
+    // 2B. USERNAME RESERVATIONS (No PII stored; availability check only)
+    // =========================================================================
+    match /usernames/{username} {
+      allow get: if username is string && username.size() >= 3 && username.size() <= 24 && username.matches('^[a-z0-9_]+$');
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidUsernameHandle(incoming(), username) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
     }
 
     // =========================================================================
@@ -672,11 +952,46 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt == request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'title', 'description', 'courseType', 'examId',
-                         'price', 'isFree', 'durationLabel', 'highlights',
-                         'isPublished', 'updatedAt'
+                         'title', 'description', 'courseType', 'examId', 'examIds', 'subjects',
+                         'price', 'originalPrice', 'isFree', 'durationLabel',
+                         'batchTag', 'teacherSubtitle', 'upiId', 'couponCode',
+                         'couponDiscountPercent', 'enrollmentsEnabled',
+                         'highlights', 'isPublished', 'updatedAt'
                        ]);
       allow delete: if isAdmin() && isValidId(courseId);
+
+      // Private Batch Notices (Readable ONLY by enrolled students or admins)
+      match /notices/{noticeId} {
+        allow get: if isValidId(courseId) && isValidId(noticeId) && (
+          isAdmin() ||
+          (isSignedIn() && existing().isActive == true &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)).data.status == 'active')
+        );
+        allow list: if isValidId(courseId) && (
+          isAdmin() ||
+          (isSignedIn() && existing().isActive == true &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)).data.status == 'active')
+        );
+        allow create: if isAdmin() &&
+                         isValidId(courseId) && isValidId(noticeId) &&
+                         isValidBatchNotice(incoming(), courseId, noticeId) &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().createdAt == request.time &&
+                         incoming().updatedAt == request.time &&
+                         exists(/databases/$(database)/documents/courses/$(courseId));
+        allow update: if isAdmin() &&
+                         isValidId(courseId) && isValidId(noticeId) &&
+                         isValidBatchNotice(incoming(), courseId, noticeId) &&
+                         incoming().id == existing().id &&
+                         incoming().courseId == existing().courseId &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt == request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'message', 'priority', 'isActive', 'updatedAt'
+                         ]);
+        allow delete: if isAdmin() && isValidId(courseId) && isValidId(noticeId);
+      }
 
       // Subject-wise Chapters (Admin-only writes; published readable by students)
       match /chapters/{chapterId} {
@@ -714,13 +1029,191 @@ service cloud.firestore {
                          incoming().id == existing().id &&
                          incoming().courseId == existing().courseId &&
                          incoming().updatedAt == request.time &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'chapterId', 'subject', 'itemType', 'title', 'orderIndex',
-                           'body', 'url', 'durationLabel', 'resourceKind', 'options',
-                           'correctAnswerText', 'marks', 'negativeMarks', 'isPublished', 'updatedAt'
-                         ]);
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'chapterId', 'subject', 'itemType', 'title', 'orderIndex',
+                         'body', 'url', 'durationLabel', 'resourceKind', 'options',
+                         'correctAnswerText', 'marks', 'negativeMarks',
+                         'isLive', 'liveStatus', 'broadcastMode', 'scheduledAt', 'teacherName', 'recordingUrl',
+                         'isPublished', 'updatedAt'
+                       ]);
         allow delete: if isAdmin() && isValidId(courseId) && isValidId(itemId);
+
+        // Real-time live class chat / student doubts (no PII stored)
+        match /liveMessages/{messageId} {
+          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(messageId) && (
+            isAdmin() ||
+            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+          );
+          allow list: if isValidId(courseId) && isValidId(itemId) && (
+            isAdmin() ||
+            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+          );
+          allow create: if isSignedIn() &&
+                           isValidId(courseId) && isValidId(itemId) && isValidId(messageId) &&
+                           isValidLiveMessage(incoming(), courseId, itemId, messageId) &&
+                           incoming().senderUid == request.auth.uid &&
+                           incoming().createdAt == request.time &&
+                           (incoming().senderRole == 'student' || isAdmin()) &&
+                           (!('isPinned' in incoming()) || incoming().isPinned == false || isAdmin()) &&
+                           exists(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId));
+          allow update: if isAdmin() &&
+                           isValidId(courseId) && isValidId(itemId) && isValidId(messageId) &&
+                           isValidLiveMessage(incoming(), courseId, itemId, messageId) &&
+                           incoming().id == existing().id &&
+                           incoming().courseId == existing().courseId &&
+                           incoming().itemId == existing().itemId &&
+                           incoming().senderUid == existing().senderUid &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'isDoubt', 'answerText', 'answeredBy']);
+          allow delete: if isValidId(courseId) && isValidId(itemId) && isValidId(messageId) && (
+            isAdmin() ||
+            (isSignedIn() && existing().senderUid == request.auth.uid)
+          );
+        }
+
+        // Real-time classroom polls (Admin creates/closes; students vote)
+        match /livePolls/{pollId} {
+          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && (
+            isAdmin() ||
+            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+          );
+          allow list: if isValidId(courseId) && isValidId(itemId) && (
+            isAdmin() ||
+            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+          );
+          allow create: if isAdmin() &&
+                           isValidId(courseId) && isValidId(itemId) && isValidId(pollId) &&
+                           isValidLivePoll(incoming(), courseId, itemId, pollId) &&
+                           incoming().createdBy == request.auth.uid &&
+                           incoming().createdAt == request.time &&
+                           exists(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId));
+          allow update: if isAdmin() &&
+                           isValidId(courseId) && isValidId(itemId) && isValidId(pollId) &&
+                           isValidLivePoll(incoming(), courseId, itemId, pollId) &&
+                           incoming().id == existing().id &&
+                           incoming().courseId == existing().courseId &&
+                           incoming().itemId == existing().itemId &&
+                           incoming().createdBy == existing().createdBy &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'correctOptionId']);
+          allow delete: if isAdmin() && isValidId(courseId) && isValidId(itemId) && isValidId(pollId);
+
+          match /votes/{voterUid} {
+            allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) && (
+              isAdmin() ||
+              (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+            );
+            allow list: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && (
+              isAdmin() ||
+              (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+            );
+            allow create: if isSignedIn() &&
+                             isOwner(voterUid) &&
+                             isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) &&
+                             isValidPollVote(incoming(), voterUid) &&
+                             incoming().votedAt == request.time &&
+                             exists(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)/livePolls/$(pollId));
+            allow update: if isSignedIn() &&
+                             isOwner(voterUid) &&
+                             isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) &&
+                             isValidPollVote(incoming(), voterUid) &&
+                             incoming().voterUid == existing().voterUid &&
+                             incoming().votedAt == request.time &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['optionId', 'votedAt']);
+            allow delete: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) && (
+              isAdmin() || isOwner(voterUid)
+            );
+          }
+        }
+
+        // Native in-app live broadcast sessions & WebRTC peer signaling (no third-party meeting room)
+        match /liveSessions/{sessionId} {
+          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && (
+            isAdmin() ||
+            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+          );
+          allow list: if isValidId(courseId) && isValidId(itemId) && (
+            isAdmin() ||
+            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
+          );
+          allow create: if isAdmin() &&
+                           isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) &&
+                           isValidLiveSession(incoming(), courseId, itemId, sessionId) &&
+                           incoming().hostUid == request.auth.uid &&
+                           incoming().startedAt == request.time &&
+                           incoming().updatedAt == request.time &&
+                           exists(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId));
+          allow update: if isAdmin() &&
+                           isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) &&
+                           isValidLiveSession(incoming(), courseId, itemId, sessionId) &&
+                           incoming().id == existing().id &&
+                           incoming().courseId == existing().courseId &&
+                           incoming().itemId == existing().itemId &&
+                           incoming().hostUid == existing().hostUid &&
+                           incoming().startedAt == existing().startedAt &&
+                           incoming().updatedAt == request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'sourceMode', 'isActive', 'viewerCount', 'micMuted', 'camOff', 'endedAt', 'updatedAt'
+                           ]);
+          allow delete: if isAdmin() && isValidId(courseId) && isValidId(itemId) && isValidId(sessionId);
+
+          match /peers/{viewerUid} {
+            allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && isValidId(viewerUid) && (
+              isAdmin() || isOwner(viewerUid)
+            );
+            allow list: if isAdmin() && isValidId(courseId) && isValidId(itemId) && isValidId(sessionId);
+            allow create: if isSignedIn() &&
+                             isOwner(viewerUid) &&
+                             isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && isValidId(viewerUid) &&
+                             isValidLivePeer(incoming(), viewerUid) &&
+                             incoming().status == 'joining' &&
+                             incoming().createdAt == request.time &&
+                             incoming().updatedAt == request.time &&
+                             exists(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)/liveSessions/$(sessionId));
+            allow update: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && isValidId(viewerUid) &&
+                             isValidLivePeer(incoming(), viewerUid) &&
+                             incoming().viewerUid == existing().viewerUid &&
+                             incoming().createdAt == existing().createdAt &&
+                             incoming().updatedAt == request.time && (
+                               (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'offerSdp', 'hostCandidatesJson', 'status', 'updatedAt'
+                               ])) ||
+                               (isOwner(viewerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'answerSdp', 'viewerCandidatesJson', 'status', 'viewerName', 'updatedAt'
+                               ]))
+                             );
+            allow delete: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && isValidId(viewerUid) && (
+              isAdmin() || isOwner(viewerUid)
+            );
+          }
+        }
       }
+    }
+
+    // =========================================================================
+    // 9. ENROLLMENT ORDERS (Revenue & Access Ledger)
+    // =========================================================================
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       isValidOrder(incoming(), orderId) &&
+                       incoming().createdAt == request.time && (
+                         isAdmin() ||
+                         (incoming().userId == request.auth.uid && incoming().status in ['active', 'pending'])
+                       );
+      allow update: if isAdmin() &&
+                       isValidId(orderId) &&
+                       isValidOrder(incoming(), orderId) &&
+                       incoming().id == existing().id &&
+                       incoming().userId == existing().userId &&
+                       incoming().courseId == existing().courseId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'pricePaid', 'paymentMethod', 'paymentId', 'gatewayOrderId', 'utrNumber'
+                       ]);
+      allow delete: if isAdmin() && isValidId(orderId);
     }
 
     // =========================================================================

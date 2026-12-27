@@ -161,6 +161,9 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  phoneNumber?: string;
+  username?: string;
+  authProvider?: 'google' | 'phone' | 'password';
   selectedExam: ExamType;
   classGrade: string; // 'Class 11' | 'Class 12' | 'Dropper / Target' | 'Graduate'
   avatarUrl?: string;
@@ -325,6 +328,33 @@ export interface Announcement {
   updatedAt?: string | null;
 }
 
+export interface BatchNotice {
+  id: string;
+  courseId: string;
+  courseTitle?: string;
+  title: string;
+  message: string;
+  priority: 'info' | 'important' | 'urgent';
+  isActive: boolean;
+  createdBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface StudentNotice {
+  id: string;
+  userId: string;
+  studentName?: string;
+  title: string;
+  message: string;
+  priority: 'info' | 'important' | 'urgent';
+  isRead?: boolean;
+  isActive: boolean;
+  createdBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
 export interface AuditLog {
   id: string;
   actorUid: string;
@@ -344,9 +374,18 @@ export interface ManagedCourse {
   description: string;
   courseType: CourseType;
   examId: ExamType;
+  examIds?: ExamType[];
+  subjects?: string[];
   price: number;
+  originalPrice?: number;
   isFree: boolean;
   durationLabel: string;
+  batchTag?: string;
+  teacherSubtitle?: string;
+  upiId?: string;
+  couponCode?: string;
+  couponDiscountPercent?: number;
+  enrollmentsEnabled?: boolean;
   highlights: string[];
   isPublished: boolean;
   createdBy: string;
@@ -354,14 +393,43 @@ export interface ManagedCourse {
   updatedAt?: string | null;
 }
 
+export type PaymentMethod = 'free' | 'razorpay' | 'upi' | 'card' | 'manual' | 'demo';
+
 export interface CourseEnrollment {
   courseId: string;
   userId: string;
   courseTitle: string;
   examId: ExamType;
   pricePaid: number;
-  paymentMethod: 'free' | 'upi' | 'card' | 'demo';
+  originalPrice?: number;
+  discountApplied?: number;
+  couponCode?: string;
+  paymentId?: string;
+  gatewayOrderId?: string;
+  utrNumber?: string;
+  status?: 'active' | 'pending' | 'revoked';
+  paymentMethod: PaymentMethod;
   enrolledAt: string;
+}
+
+export interface EnrollmentOrder {
+  id: string;
+  courseId: string;
+  userId: string;
+  studentName: string;
+  studentEmail?: string;
+  courseTitle: string;
+  examId: ExamType;
+  originalPrice: number;
+  discountApplied: number;
+  pricePaid: number;
+  couponCode?: string;
+  paymentId?: string;
+  gatewayOrderId?: string;
+  utrNumber?: string;
+  paymentMethod: PaymentMethod;
+  status: 'active' | 'pending' | 'revoked';
+  createdAt?: string | null;
 }
 
 export interface WeeklyTask {
@@ -382,7 +450,7 @@ export type ResourceKind = 'pdf' | 'slides' | 'sheet' | 'link' | 'other';
 export interface CourseChapter {
   id: string;
   courseId: string;
-  subject: SubjectType;
+  subject: string;
   title: string;
   orderIndex: number;
   summary: string;
@@ -390,11 +458,15 @@ export interface CourseChapter {
   updatedAt?: string | null;
 }
 
+export type LiveLectureStatus = 'scheduled' | 'live' | 'ended';
+export type LiveBroadcastMode = 'native' | 'external';
+export type LiveBroadcastSource = 'camera' | 'screen' | 'board';
+
 export interface CourseItem {
   id: string;
   courseId: string;
   chapterId: string;
-  subject: SubjectType;
+  subject: string;
   itemType: CourseItemType;
   title: string;
   orderIndex: number;
@@ -406,7 +478,79 @@ export interface CourseItem {
   correctAnswerText?: string;
   marks?: number;
   negativeMarks?: number;
+  isLive?: boolean;
+  liveStatus?: LiveLectureStatus;
+  broadcastMode?: LiveBroadcastMode;
+  scheduledAt?: string;
+  teacherName?: string;
+  recordingUrl?: string;
   isPublished: boolean;
   updatedAt?: string | null;
+}
+
+export interface LiveBroadcastSession {
+  id: string;
+  courseId: string;
+  itemId: string;
+  hostUid: string;
+  hostName: string;
+  sourceMode: LiveBroadcastSource;
+  isActive: boolean;
+  viewerCount: number;
+  micMuted: boolean;
+  camOff: boolean;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface LiveBroadcastPeer {
+  viewerUid: string;
+  viewerName: string;
+  status: 'joining' | 'offered' | 'answered' | 'connected';
+  offerSdp?: string;
+  answerSdp?: string;
+  hostCandidatesJson?: string;
+  viewerCandidatesJson?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface LiveLectureMessage {
+  id: string;
+  courseId: string;
+  itemId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: 'student' | 'teacher';
+  text: string;
+  isPinned?: boolean;
+  isDoubt?: boolean;
+  answerText?: string;
+  answeredBy?: string;
+  createdAt?: string | null;
+}
+
+export interface LiveLecturePollOption {
+  id: string;
+  text: string;
+}
+
+export interface LiveLecturePoll {
+  id: string;
+  courseId: string;
+  itemId: string;
+  question: string;
+  options: LiveLecturePollOption[];
+  isActive: boolean;
+  correctOptionId?: string;
+  createdBy: string;
+  createdAt?: string | null;
+}
+
+export interface LiveLecturePollVote {
+  voterUid: string;
+  optionId: string;
+  votedAt?: string | null;
 }
 

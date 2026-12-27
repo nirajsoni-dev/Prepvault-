@@ -26,6 +26,7 @@ import { GmailScreen } from './components/screens/GmailScreen';
 import { AdminPanel } from './components/admin/AdminPanel';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { RewardCelebrationModal } from './components/common/RewardCelebrationModal';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 
 const MainScreenDispatcher: React.FC = () => {
   const { currentScreen, activeTab, setCurrentScreen, setActiveTab } = useApp();
@@ -168,6 +169,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AppProvider>
+        <OfflineIndicator />
         <MainScreenDispatcher />
         <RewardCelebrationModal />
       </AppProvider>

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Logo } from '../common/Logo';
 import { EXAMS_LIST } from '../../data/mockData';
-import { SubjectType, Test } from '../../types';
+import { BatchNotice, SubjectType, Test } from '../../types';
+import { fetchBatchNotices } from '../../firebase/adminService';
 import {
   ChevronRight,
   Play,
@@ -42,10 +43,46 @@ export const HomeScreen: React.FC = () => {
     setCurrentScreen,
     startPracticeTopic,
     announcements,
+    studentNotices,
+    markStudentNoticeAsRead,
+    enrollments,
+    courses,
     topics,
   } = useApp();
 
   const [dismissedAnnIds, setDismissedAnnIds] = useState<string[]>([]);
+  const [batchFeed, setBatchFeed] = useState<Array<BatchNotice & { courseTitle: string }>>([]);
+
+  const activeEnrolledCourseIds = useMemo(
+    () => enrollments.filter(e => e.status !== 'revoked' && e.status !== 'pending').map(e => e.courseId),
+    [enrollments]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (activeEnrolledCourseIds.length === 0) {
+      setBatchFeed([]);
+      return;
+    }
+    Promise.all(
+      activeEnrolledCourseIds.slice(0, 6).map(async cId => {
+        const list = await fetchBatchNotices(cId, 5);
+        const title = courses.find(c => c.id === cId)?.title || 'Enrolled Batch';
+        return list.filter(n => n.isActive).map(n => ({ ...n, courseTitle: title }));
+      })
+    ).then(chunks => {
+      if (!cancelled) {
+        const merged = chunks.flat().sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        setBatchFeed(merged.slice(0, 3));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEnrolledCourseIds.join(','), courses.length]);
+
+  const unreadPersonalNotices = studentNotices.filter(n => !n.isRead);
+  const visibleBatchNotices = batchFeed.filter(n => !dismissedAnnIds.includes(n.id));
   const visibleAnnouncements = announcements.filter(
     a => a.isActive && !dismissedAnnIds.includes(a.id) && (a.targetExam === 'all' || a.targetExam === selectedExam)
   );
@@ -143,7 +180,60 @@ export const HomeScreen: React.FC = () => {
         </div>
       </header>
 
-      {/* Admin Broadcast Notices */}
+      {/* Direct Personal Notices (Strictly private to this student) */}
+      {unreadPersonalNotices.slice(0, 2).map(n => (
+        <div
+          key={n.id}
+          className="rounded-2xl px-4 py-3.5 border bg-indigo-50/80 border-indigo-200 text-indigo-950 flex items-start justify-between gap-4"
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <span className="truncate">{n.title}</span>
+              <span className="font-medium text-indigo-700 shrink-0">· Personal</span>
+            </div>
+            <p className="text-xs text-slate-700 leading-relaxed">{n.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => markStudentNoticeAsRead(n.id)}
+            className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 shrink-0 cursor-pointer"
+          >
+            Mark read
+          </button>
+        </div>
+      ))}
+
+      {/* Enrolled Batch Notices */}
+      {visibleBatchNotices.slice(0, 2).map(n => (
+        <div
+          key={n.id}
+          className={`rounded-2xl px-4 py-3.5 border flex items-start justify-between gap-4 ${
+            n.priority === 'urgent'
+              ? 'bg-rose-50/80 border-rose-200 text-rose-950'
+              : n.priority === 'important'
+                ? 'bg-amber-50/80 border-amber-200 text-amber-950'
+                : 'bg-sky-50/70 border-sky-200 text-slate-900'
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <span className="truncate">{n.title}</span>
+              <span className="font-medium text-slate-600 shrink-0">· {n.courseTitle}</span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">{n.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissedAnnIds(prev => [...prev, n.id])}
+            className="p-1 text-slate-400 hover:text-slate-700 shrink-0 cursor-pointer"
+            aria-label="Dismiss batch notice"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ))}
+
+      {/* Targeted Public / Exam Notices */}
       {visibleAnnouncements.slice(0, 2).map(ann => (
         <div
           key={ann.id}
@@ -159,7 +249,7 @@ export const HomeScreen: React.FC = () => {
             <div className="flex items-center gap-2 text-xs font-semibold">
               <span className="truncate">{ann.title}</span>
               <span className="font-normal text-slate-500 shrink-0">
-                · {ann.priority === 'urgent' ? 'Urgent' : ann.priority === 'important' ? 'Important' : 'Notice'}
+                · {ann.targetExam === 'all' ? 'All Students' : EXAMS_LIST.find(e => e.id === ann.targetExam)?.shortName || ann.targetExam}
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">{ann.message}</p>

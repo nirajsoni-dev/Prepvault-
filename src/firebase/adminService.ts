@@ -13,6 +13,8 @@ import {
   serverTimestamp,
   writeBatch,
   Timestamp,
+  onSnapshot,
+  Unsubscribe,
 } from 'firebase/firestore';
 import { db, auth, OperationType, handleFirestoreError } from './config';
 import {
@@ -20,9 +22,18 @@ import {
   AdminUser,
   Announcement,
   AuditLog,
+  BatchNotice,
   CourseChapter,
+  CourseEnrollment,
   CourseItem,
+  EnrollmentOrder,
+  StudentNotice,
   ExamType,
+  LiveLectureMessage,
+  LiveLecturePoll,
+  LiveLecturePollOption,
+  LiveLecturePollVote,
+  LiveLectureStatus,
   ManagedCourse,
   ManagedExamSchedule,
   ManagedQuestion,
@@ -34,6 +45,7 @@ import {
 } from '../types';
 import { SAMPLE_TESTS, TOPICS_DATA } from '../data/mockData';
 import { EXAM_SCHEDULES } from '../data/examSchedules';
+import { toCourseSubjectId } from '../utils/courseMeta';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'nirajsoni9336ns@gmail.com';
 
@@ -532,43 +544,98 @@ export async function adminSaveCourse(
       .map(s => s.trim().slice(0, 200))
       .filter(Boolean)
       .slice(0, 12);
-    const price = input.isFree ? 0 : Math.max(0, Math.min(500000, Number(input.price) || 0));
+    const price = input.isFree ? 0 : Math.max(0, Math.min(500000, Math.round(Number(input.price) || 0)));
+    const originalPrice = input.isFree
+      ? 0
+      : Math.max(price, Math.min(500000, Math.round(Number(input.originalPrice) || price)));
+    const batchTag = (input.batchTag || '').trim().slice(0, 40);
+    const teacherSubtitle = (input.teacherSubtitle || '').trim().slice(0, 100);
+    const upiId = (input.upiId || '').trim().slice(0, 100);
+    const couponCode = (input.couponCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+    const couponDiscountPercent = couponCode
+      ? Math.max(0, Math.min(90, Math.round(Number(input.couponDiscountPercent) || 0)))
+      : 0;
+    const enrollmentsEnabled = input.enrollmentsEnabled !== false;
+
+    const validExams: ExamType[] = ['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'];
+    const rawExamIds = Array.isArray(input.examIds) && input.examIds.length > 0
+      ? input.examIds
+      : [input.examId];
+    const safeExamIds = Array.from(
+      new Set(rawExamIds.filter((ex): ex is ExamType => validExams.includes(ex)))
+    ).slice(0, 7);
+    const primaryExamId: ExamType = safeExamIds[0] || input.examId || 'jee-main';
+    const finalExamIds: ExamType[] = safeExamIds.length > 0 ? safeExamIds : [primaryExamId];
+
+    const courseFields: Record<string, unknown> = {
+      title: input.title.trim().slice(0, 140),
+      description: (input.description || '').trim().slice(0, 600),
+      courseType: input.courseType,
+      examId: primaryExamId,
+      examIds: finalExamIds,
+      price,
+      originalPrice,
+      isFree: Boolean(input.isFree),
+      durationLabel: (input.durationLabel || '').trim().slice(0, 60),
+      batchTag,
+      teacherSubtitle,
+      upiId,
+      couponCode,
+      couponDiscountPercent,
+      enrollmentsEnabled,
+      highlights: safeHighlights,
+      isPublished: Boolean(input.isPublished),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (Array.isArray(input.subjects)) {
+      courseFields.subjects = Array.from(
+        new Set(input.subjects.map(s => toCourseSubjectId(s)).filter(Boolean))
+      ).slice(0, 20);
+    }
 
     if (existingId) {
-      await updateDoc(doc(db, 'courses', id), {
-        title: input.title.trim().slice(0, 140),
-        description: (input.description || '').trim().slice(0, 600),
-        courseType: input.courseType,
-        examId: input.examId,
-        price,
-        isFree: Boolean(input.isFree),
-        durationLabel: (input.durationLabel || '').trim().slice(0, 60),
-        highlights: safeHighlights,
-        isPublished: Boolean(input.isPublished),
-        updatedAt: serverTimestamp(),
-      });
-      await writeAuditLog('update_course', 'course', id, `Updated course "${input.title.trim()}"`);
+      await updateDoc(doc(db, 'courses', id), courseFields);
+      await writeAuditLog('update_course', 'course', id, `Updated course "${courseFields.title}"`);
     } else {
       await setDoc(doc(db, 'courses', id), {
         id,
-        title: input.title.trim().slice(0, 140),
-        description: (input.description || '').trim().slice(0, 600),
-        courseType: input.courseType,
-        examId: input.examId,
-        price,
-        isFree: Boolean(input.isFree),
-        durationLabel: (input.durationLabel || '').trim().slice(0, 60),
-        highlights: safeHighlights,
-        isPublished: Boolean(input.isPublished),
+        ...courseFields,
         createdBy: uid.slice(0, 128),
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
-      await writeAuditLog('create_course', 'course', id, `Created course "${input.title.trim()}" (${input.courseType})`);
+      await writeAuditLog('create_course', 'course', id, `Created course "${courseFields.title}" (${finalExamIds.join(', ')})`);
     }
     return id;
   } catch (error) {
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminUpdateCourseSubjects(
+  courseId: string,
+  subjects: string[],
+  courseTitle = courseId
+): Promise<string[]> {
+  const path = `courses/${courseId}`;
+  const cleanSubjects = Array.from(
+    new Set(subjects.map(s => toCourseSubjectId(s)).filter(Boolean))
+  ).slice(0, 20);
+  try {
+    await updateDoc(doc(db, 'courses', courseId), {
+      subjects: cleanSubjects,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      'update_course_subjects',
+      'course',
+      courseId,
+      `Updated subjects (${cleanSubjects.length}) for "${courseTitle}"`
+    );
+    return cleanSubjects;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
     throw error;
   }
 }
@@ -774,6 +841,37 @@ export async function adminSaveCourseItem(
     if (input.resourceKind !== undefined) {
       payload.resourceKind = input.resourceKind;
     }
+    if (input.itemType === 'lecture') {
+      const isLive = Boolean(input.isLive);
+      payload.isLive = isLive;
+      if (isLive) {
+        const status: LiveLectureStatus =
+          input.liveStatus === 'live' || input.liveStatus === 'ended' ? input.liveStatus : 'scheduled';
+        payload.liveStatus = status;
+        const broadcastMode =
+          input.broadcastMode === 'external' || (input.broadcastMode === undefined && cleanUrl)
+            ? 'external'
+            : 'native';
+        payload.broadcastMode = broadcastMode;
+        payload.scheduledAt = (input.scheduledAt || '').trim().slice(0, 40);
+        payload.teacherName = (input.teacherName || '').trim().slice(0, 100);
+        const cleanRecUrl = (input.recordingUrl || '').trim().slice(0, 600);
+        if (cleanRecUrl && !isSafeHttpUrl(cleanRecUrl)) {
+          throw new Error('Recording URL must start with https:// or http://');
+        }
+        if (cleanRecUrl) {
+          payload.recordingUrl = cleanRecUrl;
+        } else if (existingId) {
+          payload.recordingUrl = '';
+        }
+      } else if (existingId) {
+        payload.liveStatus = 'ended';
+        payload.broadcastMode = 'native';
+        payload.scheduledAt = '';
+        payload.teacherName = (input.teacherName || '').trim().slice(0, 100);
+        payload.recordingUrl = '';
+      }
+    }
     if (input.itemType === 'question') {
       payload.options = (input.options || [])
         .map(o => ({ id: o.id.trim().slice(0, 16), text: o.text.trim().slice(0, 500) }))
@@ -814,6 +912,573 @@ export async function adminDeleteCourseItem(
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+// ============================================================================
+// LIVE LECTURES (Real-time status sync + student/teacher chat)
+// ============================================================================
+
+export function subscribeCourseItems(
+  courseId: string,
+  onUpdate: (items: CourseItem[]) => void,
+  maxRows = 300
+): Unsubscribe {
+  if (!courseId || !ID_PATTERN.test(courseId)) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'courses', courseId, 'items'),
+    where('isPublished', '==', true),
+    limit(maxRows)
+  );
+  return onSnapshot(
+    q,
+    snap => {
+      const list = snap.docs
+        .map(d => {
+          const data = d.data();
+          return {
+            ...(data as Omit<CourseItem, 'updatedAt'>),
+            updatedAt: formatTimestamp(data.updatedAt),
+          };
+        })
+        .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0) || a.title.localeCompare(b.title));
+      onUpdate(list);
+    },
+    error => {
+      console.debug('subscribeCourseItems fallback:', error);
+    }
+  );
+}
+
+export async function adminSetLectureLiveStatus(
+  courseId: string,
+  itemId: string,
+  liveStatus: LiveLectureStatus,
+  title: string
+): Promise<void> {
+  const path = `courses/${courseId}/items/${itemId}`;
+  try {
+    await updateDoc(doc(db, 'courses', courseId, 'items', itemId), {
+      isLive: true,
+      liveStatus,
+      updatedAt: serverTimestamp(),
+    });
+    const actionLabel = liveStatus === 'live' ? 'Started live class' : liveStatus === 'ended' ? 'Ended live class' : 'Scheduled live class';
+    await writeAuditLog(`live_${liveStatus}`, 'courseItem', itemId, `${actionLabel}: "${title}"`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export function subscribeLiveMessages(
+  courseId: string,
+  itemId: string,
+  onUpdate: (messages: LiveLectureMessage[]) => void,
+  onError?: (err: Error) => void,
+  maxRows = 120
+): Unsubscribe {
+  if (!courseId || !itemId || !ID_PATTERN.test(courseId) || !ID_PATTERN.test(itemId)) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'courses', courseId, 'items', itemId, 'liveMessages'),
+    orderBy('createdAt', 'asc'),
+    limit(maxRows)
+  );
+  return onSnapshot(
+    q,
+    snap => {
+      const list: LiveLectureMessage[] = snap.docs.map(d => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          courseId: String(data.courseId || courseId),
+          itemId: String(data.itemId || itemId),
+          senderUid: String(data.senderUid || ''),
+          senderName: String(data.senderName || 'Student'),
+          senderRole: data.senderRole === 'teacher' ? 'teacher' : 'student',
+          text: String(data.text || ''),
+          isPinned: Boolean(data.isPinned),
+          isDoubt: Boolean(data.isDoubt),
+          answerText: typeof data.answerText === 'string' ? data.answerText : undefined,
+          answeredBy: typeof data.answeredBy === 'string' ? data.answeredBy : undefined,
+          createdAt: formatTimestamp(data.createdAt),
+        };
+      });
+      onUpdate(list);
+    },
+    error => {
+      console.debug('subscribeLiveMessages error:', error);
+      onError?.(error instanceof Error ? error : new Error('Failed to load live chat.'));
+    }
+  );
+}
+
+export async function sendLiveMessage(
+  courseId: string,
+  itemId: string,
+  text: string,
+  senderName: string,
+  asTeacher: boolean,
+  isDoubt = false
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in to send messages in live chat.');
+  const cleanText = text.trim().slice(0, 400);
+  if (!cleanText) throw new Error('Message cannot be empty.');
+  const msgId = generateSafeId('msg');
+  const path = `courses/${courseId}/items/${itemId}/liveMessages/${msgId}`;
+  try {
+    await setDoc(doc(db, 'courses', courseId, 'items', itemId, 'liveMessages', msgId), {
+      id: msgId,
+      courseId,
+      itemId,
+      senderUid: user.uid,
+      senderName: (senderName.trim() || user.displayName || 'Student').slice(0, 100),
+      senderRole: asTeacher ? 'teacher' : 'student',
+      text: cleanText,
+      isPinned: false,
+      isDoubt: Boolean(isDoubt),
+      createdAt: serverTimestamp(),
+    });
+    return msgId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminAnswerLiveDoubt(
+  courseId: string,
+  itemId: string,
+  messageId: string,
+  answerText: string,
+  answeredBy: string
+): Promise<void> {
+  const path = `courses/${courseId}/items/${itemId}/liveMessages/${messageId}`;
+  const cleanAns = answerText.trim().slice(0, 500);
+  if (!cleanAns) throw new Error('Reply cannot be empty.');
+  try {
+    await updateDoc(doc(db, 'courses', courseId, 'items', itemId, 'liveMessages', messageId), {
+      isDoubt: true,
+      answerText: cleanAns,
+      answeredBy: (answeredBy.trim() || 'Teacher').slice(0, 100),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function adminTogglePinLiveMessage(
+  courseId: string,
+  itemId: string,
+  messageId: string,
+  isPinned: boolean
+): Promise<void> {
+  const path = `courses/${courseId}/items/${itemId}/liveMessages/${messageId}`;
+  try {
+    await updateDoc(doc(db, 'courses', courseId, 'items', itemId, 'liveMessages', messageId), {
+      isPinned,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function deleteLiveMessage(
+  courseId: string,
+  itemId: string,
+  messageId: string
+): Promise<void> {
+  const path = `courses/${courseId}/items/${itemId}/liveMessages/${messageId}`;
+  try {
+    await deleteDoc(doc(db, 'courses', courseId, 'items', itemId, 'liveMessages', messageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+// ============================================================================
+// PW-STYLE LIVE POLLS (Real-time classroom polls & student voting)
+// ============================================================================
+
+export function subscribeLivePolls(
+  courseId: string,
+  itemId: string,
+  onUpdate: (polls: LiveLecturePoll[]) => void,
+  onError?: (err: Error) => void,
+  maxRows = 25
+): Unsubscribe {
+  if (!courseId || !itemId || !ID_PATTERN.test(courseId) || !ID_PATTERN.test(itemId)) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'courses', courseId, 'items', itemId, 'livePolls'),
+    orderBy('createdAt', 'desc'),
+    limit(maxRows)
+  );
+  return onSnapshot(
+    q,
+    snap => {
+      const list: LiveLecturePoll[] = snap.docs.map(d => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          courseId: String(data.courseId || courseId),
+          itemId: String(data.itemId || itemId),
+          question: String(data.question || ''),
+          options: Array.isArray(data.options)
+            ? (data.options as LiveLecturePollOption[]).slice(0, 4)
+            : [],
+          isActive: Boolean(data.isActive),
+          correctOptionId: typeof data.correctOptionId === 'string' ? data.correctOptionId : undefined,
+          createdBy: String(data.createdBy || ''),
+          createdAt: formatTimestamp(data.createdAt),
+        };
+      });
+      onUpdate(list);
+    },
+    error => {
+      console.debug('subscribeLivePolls error:', error);
+      onError?.(error instanceof Error ? error : new Error('Failed to load live polls.'));
+    }
+  );
+}
+
+export async function adminCreateLivePoll(
+  courseId: string,
+  itemId: string,
+  question: string,
+  options: LiveLecturePollOption[],
+  correctOptionId?: string
+): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Must be signed in as admin.');
+  const cleanOpts = options
+    .map(o => ({ id: o.id.trim().slice(0, 16), text: o.text.trim().slice(0, 120) }))
+    .filter(o => o.id && o.text)
+    .slice(0, 4);
+  if (cleanOpts.length < 2) throw new Error('Add at least 2 poll options.');
+  const pollId = generateSafeId('poll');
+  const path = `courses/${courseId}/items/${itemId}/livePolls/${pollId}`;
+  try {
+    await setDoc(doc(db, 'courses', courseId, 'items', itemId, 'livePolls', pollId), {
+      id: pollId,
+      courseId,
+      itemId,
+      question: question.trim().slice(0, 240) || 'Choose the correct option',
+      options: cleanOpts,
+      isActive: true,
+      correctOptionId: (correctOptionId || '').trim().slice(0, 16),
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+    });
+    return pollId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminUpdateLivePoll(
+  courseId: string,
+  itemId: string,
+  pollId: string,
+  updates: { isActive?: boolean; correctOptionId?: string }
+): Promise<void> {
+  const path = `courses/${courseId}/items/${itemId}/livePolls/${pollId}`;
+  try {
+    const clean: Record<string, unknown> = {};
+    if (typeof updates.isActive === 'boolean') clean.isActive = updates.isActive;
+    if (typeof updates.correctOptionId === 'string') {
+      clean.correctOptionId = updates.correctOptionId.trim().slice(0, 16);
+    }
+    await updateDoc(doc(db, 'courses', courseId, 'items', itemId, 'livePolls', pollId), clean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteLivePoll(
+  courseId: string,
+  itemId: string,
+  pollId: string
+): Promise<void> {
+  const path = `courses/${courseId}/items/${itemId}/livePolls/${pollId}`;
+  try {
+    await deleteDoc(doc(db, 'courses', courseId, 'items', itemId, 'livePolls', pollId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export function subscribePollVotes(
+  courseId: string,
+  itemId: string,
+  pollId: string,
+  onUpdate: (votes: LiveLecturePollVote[]) => void
+): Unsubscribe {
+  if (!courseId || !itemId || !pollId) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'courses', courseId, 'items', itemId, 'livePolls', pollId, 'votes'),
+    limit(500)
+  );
+  return onSnapshot(
+    q,
+    snap => {
+      onUpdate(
+        snap.docs.map(d => {
+          const data = d.data();
+          return {
+            voterUid: String(data.voterUid || d.id),
+            optionId: String(data.optionId || ''),
+            votedAt: formatTimestamp(data.votedAt),
+          };
+        })
+      );
+    },
+    error => {
+      console.debug('subscribePollVotes error:', error);
+    }
+  );
+}
+
+export async function castPollVote(
+  courseId: string,
+  itemId: string,
+  pollId: string,
+  optionId: string
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Please sign in to vote in live polls.');
+  const path = `courses/${courseId}/items/${itemId}/livePolls/${pollId}/votes/${uid}`;
+  try {
+    await setDoc(doc(db, 'courses', courseId, 'items', itemId, 'livePolls', pollId, 'votes', uid), {
+      voterUid: uid,
+      optionId: optionId.trim().slice(0, 16),
+      votedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+// ============================================================================
+// ADMIN LIVE CLASSES HUB & ENROLLMENT ORDERS
+// ============================================================================
+
+export async function adminFetchAllLiveLectures(
+  courses: ManagedCourse[]
+): Promise<{ item: CourseItem; course: ManagedCourse; chapterTitle: string }[]> {
+  if (!courses.length) return [];
+  const rows = await Promise.all(
+    courses.slice(0, 40).map(async course => {
+      const [chs, its] = await Promise.all([
+        adminFetchCourseChapters(course.id).catch(() => []),
+        adminFetchCourseItems(course.id).catch(() => []),
+      ]);
+      const chMap = new Map(chs.map(c => [c.id, c.title]));
+      return its
+        .filter(i => i.itemType === 'lecture' && i.isLive)
+        .map(item => ({
+          item,
+          course,
+          chapterTitle: chMap.get(item.chapterId) || course.title,
+        }));
+    })
+  );
+  return rows.flat().sort((a, b) => {
+    const rank = (s?: LiveLectureStatus) => (s === 'live' ? 0 : s === 'scheduled' ? 1 : 2);
+    const rDiff = rank(a.item.liveStatus) - rank(b.item.liveStatus);
+    if (rDiff !== 0) return rDiff;
+    const tA = a.item.scheduledAt ? new Date(a.item.scheduledAt).getTime() : 0;
+    const tB = b.item.scheduledAt ? new Date(b.item.scheduledAt).getTime() : 0;
+    return tA - tB;
+  });
+}
+
+export async function createOrderRecord(
+  input: Omit<EnrollmentOrder, 'id' | 'createdAt'>
+): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Must be signed in to record enrollment.');
+  const orderId = generateSafeId('ord');
+  const path = `orders/${orderId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      id: orderId,
+      courseId: input.courseId,
+      userId: input.userId,
+      studentName: (input.studentName || 'Student').trim().slice(0, 100),
+      courseTitle: input.courseTitle.trim().slice(0, 160),
+      examId: input.examId,
+      originalPrice: Math.max(0, Math.min(500000, Math.round(Number(input.originalPrice) || 0))),
+      discountApplied: Math.max(0, Math.min(500000, Math.round(Number(input.discountApplied) || 0))),
+      pricePaid: Math.max(0, Math.min(500000, Math.round(Number(input.pricePaid) || 0))),
+      paymentMethod: input.paymentMethod,
+      status: input.status,
+      createdAt: serverTimestamp(),
+    };
+    if (input.studentEmail) {
+      payload.studentEmail = input.studentEmail.trim().slice(0, 150);
+    }
+    if (input.couponCode) {
+      payload.couponCode = input.couponCode.trim().toUpperCase().slice(0, 32);
+    }
+    if (input.paymentId) {
+      payload.paymentId = input.paymentId.trim().slice(0, 120);
+    }
+    if (input.gatewayOrderId) {
+      payload.gatewayOrderId = input.gatewayOrderId.trim().slice(0, 120);
+    }
+    if (input.utrNumber) {
+      payload.utrNumber = input.utrNumber.trim().slice(0, 64);
+    }
+    await setDoc(doc(db, 'orders', orderId), payload);
+    return orderId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminFetchOrders(maxRows = 200): Promise<EnrollmentOrder[]> {
+  const path = 'orders';
+  try {
+    const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs.map(d => {
+      const data = d.data();
+      const rawStatus = String(data.status || 'active');
+      const status: EnrollmentOrder['status'] =
+        rawStatus === 'revoked' ? 'revoked' : rawStatus === 'pending' ? 'pending' : 'active';
+      return {
+        id: String(data.id || d.id),
+        courseId: String(data.courseId || ''),
+        userId: String(data.userId || ''),
+        studentName: String(data.studentName || 'Student'),
+        studentEmail: typeof data.studentEmail === 'string' ? data.studentEmail : undefined,
+        courseTitle: String(data.courseTitle || 'Course'),
+        examId: (data.examId || 'other') as ExamType,
+        originalPrice: Number(data.originalPrice) || 0,
+        discountApplied: Number(data.discountApplied) || 0,
+        pricePaid: Number(data.pricePaid) || 0,
+        couponCode: typeof data.couponCode === 'string' ? data.couponCode : undefined,
+        paymentMethod: (data.paymentMethod || 'manual') as EnrollmentOrder['paymentMethod'],
+        paymentId: typeof data.paymentId === 'string' ? data.paymentId : undefined,
+        gatewayOrderId: typeof data.gatewayOrderId === 'string' ? data.gatewayOrderId : undefined,
+        utrNumber: typeof data.utrNumber === 'string' ? data.utrNumber : undefined,
+        status,
+        createdAt: formatTimestamp(data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function adminUpdateOrderStatus(
+  order: EnrollmentOrder,
+  status: 'active' | 'revoked'
+): Promise<void> {
+  const path = `orders/${order.id}`;
+  try {
+    await updateDoc(doc(db, 'orders', order.id), { status });
+    if (status === 'revoked') {
+      await deleteDoc(doc(db, 'users', order.userId, 'enrollments', order.courseId)).catch(() => {});
+    } else {
+      const enrollment: Record<string, unknown> = {
+        courseId: order.courseId,
+        userId: order.userId,
+        courseTitle: order.courseTitle,
+        examId: order.examId,
+        pricePaid: order.pricePaid,
+        originalPrice: order.originalPrice,
+        discountApplied: order.discountApplied,
+        status: 'active',
+        paymentMethod: order.paymentMethod,
+        enrolledAt: new Date().toISOString(),
+      };
+      if (order.couponCode) enrollment.couponCode = order.couponCode;
+      if (order.paymentId) enrollment.paymentId = order.paymentId;
+      if (order.gatewayOrderId) enrollment.gatewayOrderId = order.gatewayOrderId;
+      if (order.utrNumber) enrollment.utrNumber = order.utrNumber;
+      await setDoc(doc(db, 'users', order.userId, 'enrollments', order.courseId), enrollment);
+    }
+    await writeAuditLog(
+      status === 'revoked'
+        ? 'revoke_enrollment'
+        : order.status === 'pending'
+          ? 'approve_payment'
+          : 'restore_enrollment',
+      'order',
+      order.id,
+      `${
+        status === 'revoked' ? 'Revoked' : order.status === 'pending' ? 'Approved' : 'Restored'
+      } access for ${order.studentName} on "${order.courseTitle}"`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function adminManualGrantEnrollment(
+  student: User,
+  course: ManagedCourse,
+  pricePaid: number,
+  paymentMethod: EnrollmentOrder['paymentMethod'] = 'manual'
+): Promise<void> {
+  const cleanPaid = Math.max(0, Math.min(500000, Math.round(Number(pricePaid) || 0)));
+  const originalPrice = course.isFree ? 0 : Math.max(cleanPaid, course.originalPrice || course.price || 0);
+  const discountApplied = Math.max(0, originalPrice - cleanPaid);
+  const enrollment: CourseEnrollment = {
+    courseId: course.id,
+    userId: student.id,
+    courseTitle: course.title.slice(0, 160),
+    examId: course.examId,
+    pricePaid: cleanPaid,
+    originalPrice,
+    discountApplied,
+    status: 'active',
+    paymentMethod: course.isFree && cleanPaid === 0 ? 'free' : paymentMethod,
+    enrolledAt: new Date().toISOString(),
+  };
+  await setDoc(doc(db, 'users', student.id, 'enrollments', course.id), enrollment);
+  await createOrderRecord({
+    courseId: course.id,
+    userId: student.id,
+    studentName: student.name || 'Student',
+    studentEmail: student.email,
+    courseTitle: course.title,
+    examId: course.examId,
+    originalPrice,
+    discountApplied,
+    pricePaid: cleanPaid,
+    paymentMethod: enrollment.paymentMethod,
+    status: 'active',
+  });
+  await writeAuditLog(
+    'grant_enrollment',
+    'course',
+    course.id,
+    `Granted "${course.title}" to ${student.name || student.email}`
+  );
 }
 
 // ============================================================================
@@ -1050,6 +1715,177 @@ export async function adminDeleteAnnouncement(id: string, title: string): Promis
   try {
     await deleteDoc(doc(db, 'announcements', id));
     await writeAuditLog('delete_announcement', 'announcement', id, `Deleted announcement "${title}"`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// BATCH-ONLY NOTICES (/courses/{courseId}/notices/{noticeId})
+// ============================================================================
+
+export async function fetchBatchNotices(courseId: string, maxRows = 30): Promise<BatchNotice[]> {
+  if (!courseId || !ID_PATTERN.test(courseId)) return [];
+  try {
+    const q = query(
+      collection(db, 'courses', courseId, 'notices'),
+      orderBy('createdAt', 'desc'),
+      limit(maxRows)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map(d => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        courseId: String(data.courseId || courseId),
+        title: String(data.title || ''),
+        message: String(data.message || ''),
+        priority: (data.priority === 'urgent' || data.priority === 'important' ? data.priority : 'info') as BatchNotice['priority'],
+        isActive: data.isActive !== false,
+        createdBy: String(data.createdBy || ''),
+        createdAt: formatTimestamp(data.createdAt),
+        updatedAt: formatTimestamp(data.updatedAt),
+      };
+    });
+  } catch (error) {
+    console.debug('fetchBatchNotices restricted or empty:', error);
+    return [];
+  }
+}
+
+export async function adminSaveBatchNotice(
+  courseId: string,
+  input: Pick<BatchNotice, 'title' | 'message' | 'priority' | 'isActive'>,
+  existingId?: string
+): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Must be signed in as admin.');
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const id = existingId ? sanitizeId(existingId, 'bn') : generateSafeId('bn');
+  const path = `courses/${safeCourseId}/notices/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'courses', safeCourseId, 'notices', id), {
+        title: input.title.trim().slice(0, 120),
+        message: input.message.trim().slice(0, 600),
+        priority: input.priority,
+        isActive: Boolean(input.isActive),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog('update_batch_notice', 'course', safeCourseId, `Updated batch notice "${input.title.trim()}"`);
+    } else {
+      await setDoc(doc(db, 'courses', safeCourseId, 'notices', id), {
+        id,
+        courseId: safeCourseId,
+        title: input.title.trim().slice(0, 120),
+        message: input.message.trim().slice(0, 600),
+        priority: input.priority,
+        isActive: Boolean(input.isActive),
+        createdBy: uid.slice(0, 128),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog('create_batch_notice', 'course', safeCourseId, `Posted batch notice "${input.title.trim()}"`);
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteBatchNotice(courseId: string, noticeId: string, title: string): Promise<void> {
+  const path = `courses/${courseId}/notices/${noticeId}`;
+  try {
+    await deleteDoc(doc(db, 'courses', courseId, 'notices', noticeId));
+    await writeAuditLog('delete_batch_notice', 'course', courseId, `Deleted batch notice "${title}"`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// DIRECT PERSONAL NOTICES (/users/{userId}/notices/{noticeId})
+// ============================================================================
+
+export async function adminFetchStudentNotices(userId: string, maxRows = 40): Promise<StudentNotice[]> {
+  if (!userId || !ID_PATTERN.test(userId)) return [];
+  const path = `users/${userId}/notices`;
+  try {
+    const q = query(
+      collection(db, 'users', userId, 'notices'),
+      orderBy('createdAt', 'desc'),
+      limit(maxRows)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map(d => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        userId: String(data.userId || userId),
+        title: String(data.title || ''),
+        message: String(data.message || ''),
+        priority: (data.priority === 'urgent' || data.priority === 'important' ? data.priority : 'info') as StudentNotice['priority'],
+        isRead: Boolean(data.isRead),
+        isActive: data.isActive !== false,
+        createdBy: String(data.createdBy || ''),
+        createdAt: formatTimestamp(data.createdAt),
+        updatedAt: formatTimestamp(data.updatedAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function adminSaveStudentNotice(
+  userId: string,
+  input: Pick<StudentNotice, 'title' | 'message' | 'priority' | 'isActive'>,
+  existingId?: string
+): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Must be signed in as admin.');
+  const safeUserId = sanitizeId(userId, 'user');
+  const id = existingId ? sanitizeId(existingId, 'sn') : generateSafeId('sn');
+  const path = `users/${safeUserId}/notices/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'users', safeUserId, 'notices', id), {
+        title: input.title.trim().slice(0, 120),
+        message: input.message.trim().slice(0, 600),
+        priority: input.priority,
+        isActive: Boolean(input.isActive),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog('update_student_notice', 'user', safeUserId, `Updated direct notice "${input.title.trim()}"`);
+    } else {
+      await setDoc(doc(db, 'users', safeUserId, 'notices', id), {
+        id,
+        userId: safeUserId,
+        title: input.title.trim().slice(0, 120),
+        message: input.message.trim().slice(0, 600),
+        priority: input.priority,
+        isRead: false,
+        isActive: Boolean(input.isActive),
+        createdBy: uid.slice(0, 128),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog('create_student_notice', 'user', safeUserId, `Sent direct notice "${input.title.trim()}"`);
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteStudentNotice(userId: string, noticeId: string, title: string): Promise<void> {
+  const path = `users/${userId}/notices/${noticeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'notices', noticeId));
+    await writeAuditLog('delete_student_notice', 'user', userId, `Deleted direct notice "${title}"`);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

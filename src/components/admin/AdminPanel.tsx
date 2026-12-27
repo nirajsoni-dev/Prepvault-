@@ -4,6 +4,7 @@ import {
   AdminUser,
   Announcement,
   AuditLog,
+  EnrollmentOrder,
   ManagedCourse,
   ManagedExamSchedule,
   ManagedTest,
@@ -13,11 +14,13 @@ import {
 import {
   adminFetchAdmins,
   adminFetchAllCourses,
+  adminFetchAllLiveLectures,
   adminFetchAllTests,
   adminFetchAllTopics,
   adminFetchAnnouncements,
   adminFetchAuditLogs,
   adminFetchExamSchedules,
+  adminFetchOrders,
   adminFetchUsers,
   adminSeedExamSchedules,
   adminSeedStarterTests,
@@ -26,6 +29,8 @@ import {
 } from '../../firebase/adminService';
 import { auth } from '../../firebase/config';
 import { AdminOverview } from './AdminOverview';
+import { LiveClassesManager } from './LiveClassesManager';
+import { OrdersManager } from './OrdersManager';
 import { StudentsManager } from './StudentsManager';
 import { CoursesManager } from './CoursesManager';
 import { CourseContentManager } from './CourseContentManager';
@@ -48,6 +53,8 @@ import {
   ListChecks,
   Megaphone,
   Menu,
+  Radio,
+  Receipt,
   RefreshCw,
   Shield,
   Users,
@@ -56,9 +63,11 @@ import {
 
 type AdminTab =
   | 'overview'
-  | 'students'
+  | 'live_classes'
   | 'courses'
   | 'course_content'
+  | 'orders'
+  | 'students'
   | 'tests'
   | 'pdf_import'
   | 'questions'
@@ -67,19 +76,46 @@ type AdminTab =
   | 'announcements'
   | 'access';
 
-const NAV_ITEMS: { id: AdminTab; label: string; icon: React.ElementType }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'students', label: 'Students', icon: Users },
-  { id: 'courses', label: 'Courses & Series', icon: GraduationCap },
-  { id: 'course_content', label: 'Course Content', icon: FolderOpen },
-  { id: 'tests', label: 'Mock Tests', icon: FileText },
-  { id: 'pdf_import', label: 'PDF to Test', icon: FileUp },
-  { id: 'questions', label: 'Question Bank', icon: ListChecks },
-  { id: 'topics', label: 'Practice Topics', icon: BookOpen },
-  { id: 'schedules', label: 'Exam Schedules', icon: Calendar },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone },
-  { id: 'access', label: 'Access & Logs', icon: Shield },
+const NAV_GROUPS: {
+  label: string;
+  items: { id: AdminTab; label: string; icon: React.ElementType }[];
+}[] = [
+  {
+    label: 'Command',
+    items: [
+      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+      { id: 'live_classes', label: 'Live Classes', icon: Radio },
+    ],
+  },
+  {
+    label: 'Batches & Content',
+    items: [
+      { id: 'courses', label: 'Batches & Pricing', icon: GraduationCap },
+      { id: 'course_content', label: 'Course Content', icon: FolderOpen },
+      { id: 'tests', label: 'Mock Tests', icon: FileText },
+      { id: 'pdf_import', label: 'PDF to Test', icon: FileUp },
+      { id: 'questions', label: 'Question Bank', icon: ListChecks },
+      { id: 'topics', label: 'Practice Topics', icon: BookOpen },
+    ],
+  },
+  {
+    label: 'Students & Revenue',
+    items: [
+      { id: 'orders', label: 'Orders & Revenue', icon: Receipt },
+      { id: 'students', label: 'Students', icon: Users },
+    ],
+  },
+  {
+    label: 'Operations',
+    items: [
+      { id: 'schedules', label: 'Exam Schedules', icon: Calendar },
+      { id: 'announcements', label: 'Announcements', icon: Megaphone },
+      { id: 'access', label: 'Access & Logs', icon: Shield },
+    ],
+  },
 ];
+
+const ALL_NAV_ITEMS = NAV_GROUPS.flatMap(g => g.items);
 
 export const AdminPanel: React.FC = () => {
   const {
@@ -98,6 +134,8 @@ export const AdminPanel: React.FC = () => {
 
   const [users, setUsers] = useState<User[]>([]);
   const [courses, setCourses] = useState<ManagedCourse[]>([]);
+  const [orders, setOrders] = useState<EnrollmentOrder[]>([]);
+  const [liveNowCount, setLiveNowCount] = useState(0);
   const [tests, setTests] = useState<ManagedTest[]>([]);
   const [topics, setTopics] = useState<ManagedTopic[]>([]);
   const [schedules, setSchedules] = useState<ManagedExamSchedule[]>([]);
@@ -132,7 +170,7 @@ export const AdminPanel: React.FC = () => {
     if (!isAdmin || !auth.currentUser) return;
     setLoading(true);
     try {
-      const [uList, cList, tList, topList, sList, aList, admList, logList] = await Promise.all([
+      const [uList, cList, tList, topList, sList, aList, admList, logList, oList] = await Promise.all([
         adminFetchUsers(100),
         adminFetchAllCourses(100),
         adminFetchAllTests(100),
@@ -141,6 +179,7 @@ export const AdminPanel: React.FC = () => {
         adminFetchAnnouncements(50),
         adminFetchAdmins(),
         adminFetchAuditLogs(50),
+        adminFetchOrders(200).catch(() => []),
       ]);
       setUsers(uList);
       setCourses(cList);
@@ -150,9 +189,16 @@ export const AdminPanel: React.FC = () => {
       setAnnouncements(aList);
       setAdmins(admList);
       setAuditLogs(logList);
+      setOrders(oList);
       if (tList.length > 0 && !selectedQuestionTestId) {
         setSelectedQuestionTestId(tList[0].id);
       }
+      // Check how many classes are currently live across batches
+      adminFetchAllLiveLectures(cList)
+        .then(allLive => {
+          setLiveNowCount(allLive.filter(r => r.item.liveStatus === 'live').length);
+        })
+        .catch(() => {});
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to load admin data from Firestore.', 'error');
     } finally {
@@ -213,34 +259,32 @@ export const AdminPanel: React.FC = () => {
     }
   };
 
-  // Auth Readiness Loading Gate
   if (!isAuthReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
         <div className="text-sm text-slate-600">Checking administrator session...</div>
       </div>
     );
   }
 
-  // Strict RBAC Access Gate
   if (!isFirebaseConnected || !isAdmin) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-8 space-y-6">
           <div className="space-y-2">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[#0F172A] text-white flex items-center justify-center">
               <Shield className="w-5 h-5" />
             </div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">PrepVault Admin</h1>
+            <h1 className="font-display text-xl font-bold text-slate-900 tracking-tight">PrepVault Admin</h1>
             <p className="text-sm text-slate-600 leading-relaxed">
               {isFirebaseConnected
                 ? `Signed in as ${auth.currentUser?.email || 'another account'}, which does not have administrator access.`
-                : `Sign in with a verified Google administrator account (${BOOTSTRAPPED_ADMIN_EMAIL} or an authorized admin) to manage live Firestore data.`}
+                : `Sign in with a verified Google administrator account (${BOOTSTRAPPED_ADMIN_EMAIL} or an authorized admin) to manage live data.`}
             </p>
           </div>
 
           {firebaseAuthError && (
-            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
               {firebaseAuthError}
             </p>
           )}
@@ -251,14 +295,14 @@ export const AdminPanel: React.FC = () => {
               onClick={async () => {
                 await signInWithGoogle(true);
               }}
-              className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              className="w-full h-11 px-4 bg-[#0F172A] hover:bg-emerald-600 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
             >
               Sign in with Google
             </button>
             <button
               type="button"
               onClick={handleBackToApp}
-              className="w-full py-2.5 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full h-11 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               Back to student app
@@ -269,79 +313,98 @@ export const AdminPanel: React.FC = () => {
     );
   }
 
-  const activeNav = NAV_ITEMS.find(n => n.id === activeTab) || NAV_ITEMS[0];
+  const activeNav = ALL_NAV_ITEMS.find(n => n.id === activeTab) || ALL_NAV_ITEMS[0];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+    <div className="min-h-screen bg-[#F6F7F9] text-slate-900 flex">
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-xs lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      {/* Left Sidebar (256px) */}
+      {/* Modern Dark Command Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-[#0F172A] text-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="h-16 px-6 border-b border-slate-200 flex items-center justify-between shrink-0">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            PrepVault
-          </span>
+        <div className="h-16 px-5 border-b border-white/10 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500 text-slate-950 flex items-center justify-center font-display font-bold text-sm">
+              PV
+            </div>
+            <div className="leading-tight">
+              <div className="font-display text-sm font-bold text-white">PrepVault</div>
+              <div className="text-[11px] text-slate-400">Admin Console</div>
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer"
+            className="lg:hidden p-1.5 text-slate-400 hover:text-white cursor-pointer"
             aria-label="Close sidebar"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3 space-y-0.5">
-          {NAV_ITEMS.map(item => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  if (item.id === 'pdf_import' || item.id === 'tests') {
-                    setSelectedCourseForAction('');
-                  }
-                  setActiveTab(item.id);
-                  setSidebarOpen(false);
-                }}
-                className={`w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'bg-slate-100 text-slate-900'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                }`}
-              >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-600' : 'text-slate-400'}`} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          {NAV_GROUPS.map(group => (
+            <div key={group.label} className="space-y-1">
+              <div className="px-3 text-[11px] font-medium text-slate-500">{group.label}</div>
+              {group.items.map(item => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.id === 'pdf_import' || item.id === 'tests') {
+                        setSelectedCourseForAction('');
+                      }
+                      setActiveTab(item.id);
+                      setSidebarOpen(false);
+                    }}
+                    className={`w-full px-3 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'bg-white/10 text-white'
+                        : 'text-slate-400 hover:text-white hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : 'text-slate-500'}`} />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.id === 'live_classes' && liveNowCount > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-400 shrink-0 tabular-nums">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                        {liveNowCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-3 shrink-0">
+        <div className="p-4 border-t border-white/10 space-y-3 shrink-0">
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-900 truncate">
+            <div className="text-xs font-semibold text-white truncate">
               {auth.currentUser?.displayName || 'Administrator'}
             </div>
-            <div className="text-xs text-slate-500 truncate">
+            <div className="text-[11px] text-slate-400 truncate">
               {auth.currentUser?.email} · {adminRole === 'super_admin' ? 'Owner' : adminRole || 'Admin'}
             </div>
           </div>
           <button
             type="button"
             onClick={handleBackToApp}
-            className="w-full py-2 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="w-full h-9 px-3 bg-white/10 hover:bg-white/15 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Student app
@@ -351,8 +414,8 @@ export const AdminPanel: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract: Breadcrumb on left, concise action buttons on right */}
-        <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-4 shrink-0">
+        {/* Sticky Top Bar */}
+        <header className="sticky top-0 z-30 h-16 bg-white/90 backdrop-blur-sm border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -363,34 +426,46 @@ export const AdminPanel: React.FC = () => {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-slate-500 whitespace-nowrap">Admin</span>
+              <span className="text-slate-400 whitespace-nowrap">Admin</span>
               <span className="text-slate-300">/</span>
-              <h1 className="font-semibold text-slate-900 whitespace-nowrap truncate">
+              <h1 className="font-display font-bold text-slate-900 whitespace-nowrap truncate">
                 {activeNav.label}
               </h1>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {liveNowCount > 0 && activeTab !== 'live_classes' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('live_classes')}
+                className="h-9 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                {liveNowCount} Live
+              </button>
+            )}
             <button
               type="button"
               onClick={loadAllData}
               disabled={loading}
-              className="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+              className="h-9 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
           </div>
         </header>
 
         {/* Scrollable Workspace Viewport */}
-        <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="max-w-6xl mx-auto">
             {activeTab === 'overview' && (
               <AdminOverview
                 users={users}
                 coursesCount={courses.length}
+                liveNowCount={liveNowCount}
+                orders={orders}
                 tests={tests}
                 topics={topics}
                 schedules={schedules}
@@ -416,6 +491,29 @@ export const AdminPanel: React.FC = () => {
                   setSelectedCourseForAction('');
                   setActiveTab('pdf_import');
                 }}
+              />
+            )}
+
+            {activeTab === 'live_classes' && (
+              <LiveClassesManager
+                courses={courses}
+                onToast={showToast}
+                onOpenCourseContent={courseId => {
+                  setSelectedCourseForAction(courseId);
+                  setActiveTab('course_content');
+                }}
+                onLiveCountChange={setLiveNowCount}
+              />
+            )}
+
+            {activeTab === 'orders' && (
+              <OrdersManager
+                orders={orders}
+                courses={courses}
+                users={users}
+                loading={loading}
+                onRefresh={loadAllData}
+                onToast={showToast}
               />
             )}
 
@@ -457,6 +555,7 @@ export const AdminPanel: React.FC = () => {
               <CourseContentManager
                 courses={courses}
                 defaultCourseId={selectedCourseForAction}
+                onRefreshCourses={loadAllData}
                 onToast={showToast}
                 onConfirm={setConfirmState}
               />
@@ -532,6 +631,8 @@ export const AdminPanel: React.FC = () => {
             {activeTab === 'announcements' && (
               <AnnouncementsManager
                 announcements={announcements}
+                courses={courses}
+                users={users}
                 loading={loading}
                 openCreateNonce={newAnnNonce}
                 onRefresh={loadAllData}
@@ -554,12 +655,12 @@ export const AdminPanel: React.FC = () => {
         </main>
       </div>
 
-      {/* Confirmation Modal (Replaces window.confirm) */}
+      {/* Confirmation Modal */}
       {confirmState && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
             <div className="space-y-1">
-              <h3 className="text-base font-semibold text-slate-900">{confirmState.title}</h3>
+              <h3 className="text-base font-bold text-slate-900">{confirmState.title}</h3>
               <p className="text-sm text-slate-600 leading-relaxed">{confirmState.message}</p>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
@@ -567,7 +668,7 @@ export const AdminPanel: React.FC = () => {
                 type="button"
                 disabled={confirmBusy}
                 onClick={() => setConfirmState(null)}
-                className="px-4 py-2 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl hover:bg-slate-50 cursor-pointer"
               >
                 Cancel
               </button>
@@ -583,7 +684,7 @@ export const AdminPanel: React.FC = () => {
                     setConfirmState(null);
                   }
                 }}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg disabled:opacity-60 cursor-pointer"
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl disabled:opacity-60 cursor-pointer"
               >
                 {confirmBusy ? 'Working...' : confirmState.confirmLabel}
               </button>
@@ -596,7 +697,7 @@ export const AdminPanel: React.FC = () => {
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg border text-xs font-medium shadow-sm ${
+          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-lg ${
             toast.type === 'error'
               ? 'bg-red-50 border-red-200 text-red-800'
               : 'bg-slate-900 border-slate-800 text-white'

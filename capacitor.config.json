@@ -2,7 +2,13 @@
   "appId": "com.prepvault.app",
   "appName": "PrepVault",
   "webDir": "dist",
+  "backgroundColor": "#0f172a",
   "server": {
     "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
   }
 }
