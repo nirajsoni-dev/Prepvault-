@@ -1,0 +1,6 @@
+{
+  "name": "PrepVault - Mobile Student Test Series",
+  "description": "Professional mobile test-series platform for competitive exams like JEE Main, JEE Advanced, NEET, CUET, SSC, and Banking with real CBT interface, instant scoring, and performance analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

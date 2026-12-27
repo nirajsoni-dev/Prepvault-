@@ -1,0 +1,353 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator role document keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "editor"] },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "role", "addedBy", "createdAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "User profile with gamification stats, target exam, and streaks",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "selectedExam": { "type": "string", "maxLength": 50 },
+        "classGrade": { "type": "string", "maxLength": 50 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "streakDays": { "type": "number" },
+        "testsAttempted": { "type": "number" },
+        "averageScore": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "joinedDate": { "type": "string", "maxLength": 50 },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "rankTitle": { "type": "string", "maxLength": 100 },
+        "streakFreezes": { "type": "number" },
+        "claimedDailyChest": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "email", "name"]
+    },
+    "TestResult": {
+      "title": "TestResult",
+      "description": "Saved completed mock exam and chapter test results",
+      "type": "object",
+      "properties": {
+        "attemptId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "testTitle": { "type": "string", "maxLength": 200 },
+        "examId": { "type": "string", "maxLength": 50 },
+        "score": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "percentage": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "incorrectCount": { "type": "number" },
+        "unattemptedCount": { "type": "number" },
+        "markedReviewCount": { "type": "number" },
+        "timeTakenSeconds": { "type": "number" },
+        "totalTimeSeconds": { "type": "number" },
+        "completedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["attemptId", "userId", "testId", "score"]
+    },
+    "UserDailyChallenges": {
+      "title": "UserDailyChallenges",
+      "description": "User daily streak challenges state and progress",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "challengesJson": { "type": "string", "maxLength": 10000 },
+        "updatedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["userId", "challengesJson"]
+    },
+    "Test": {
+      "title": "Test",
+      "description": "Admin-managed mock test or chapter test metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "category": { "type": "string", "enum": ["Full Test", "Practice Test", "Subject Test", "Chapter Test"] },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 40 },
+        "totalQuestions": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "totalMarks": { "type": "number" },
+        "positiveMarks": { "type": "number" },
+        "negativeMarks": { "type": "number" },
+        "difficulty": { "type": "string", "enum": ["Easy", "Moderate", "Hard"] },
+        "isNew": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "xpReward": { "type": "number" },
+        "instructions": { "type": "array", "description": "Bounded up to 15 instruction strings" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "examId", "category", "totalQuestions", "durationMinutes", "totalMarks", "positiveMarks", "negativeMarks", "difficulty", "isNew", "isPublished", "instructions", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Individual question inside a test subcollection",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionNumber": { "type": "number" },
+        "questionText": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "questionType": { "type": "string", "enum": ["single", "multiple", "numerical"] },
+        "options": { "type": "array", "description": "Bounded up to 6 options for MCQ questions" },
+        "correctAnswerText": { "type": "string", "maxLength": 200 },
+        "numericalTolerance": { "type": "number" },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "marks": { "type": "number" },
+        "negativeMarks": { "type": "number" },
+        "subject": { "type": "string", "enum": ["physics", "chemistry", "mathematics", "biology", "english", "reasoning", "general-awareness"] },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "difficulty": { "type": "string", "enum": ["Easy", "Moderate", "Hard"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "testId", "questionNumber", "questionText", "questionType", "correctAnswerText", "explanation", "marks", "negativeMarks", "subject", "topic", "difficulty", "updatedAt"]
+    },
+    "Topic": {
+      "title": "Topic",
+      "description": "Admin-managed practice topic module",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "subject": { "type": "string", "enum": ["physics", "chemistry", "mathematics", "biology", "english", "reasoning", "general-awareness"] },
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "questionCount": { "type": "number" },
+        "masteryPercentage": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "subject", "examId", "questionCount", "isActive", "updatedAt"]
+    },
+    "ExamSchedule": {
+      "title": "ExamSchedule",
+      "description": "Official exam target dates and countdown configuration",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "examFullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "conductingBody": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "prepCycleStartDate": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "recommendedDailyQuestions": { "type": "number" },
+        "criticalFocusSummary": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "primarySessionName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "primaryTargetDate": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "secondarySessionName": { "type": "string", "maxLength": 100 },
+        "secondaryTargetDate": { "type": "string", "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "examFullName", "conductingBody", "prepCycleStartDate", "recommendedDailyQuestions", "criticalFocusSummary", "primarySessionName", "primaryTargetDate", "isActive", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Broadcast banners and exam alerts published by admins for students",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "targetExam": { "type": "string", "enum": ["all", "jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "priority": { "type": "string", "enum": ["info", "important", "urgent"] },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "targetExam", "priority", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin action audit trail",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "resourceType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "resourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "resourceType", "resourceId", "summary", "createdAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Admin-managed test series or study course bundle",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "courseType": { "type": "string", "enum": ["test-series", "full-course", "crash-course", "revision", "other"] },
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "price": { "type": "number" },
+        "isFree": { "type": "boolean" },
+        "durationLabel": { "type": "string", "maxLength": 60 },
+        "highlights": { "type": "array", "description": "Bounded up to 12 course highlight strings" },
+        "isPublished": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "courseType", "examId", "price", "isFree", "durationLabel", "highlights", "isPublished", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CourseEnrollment": {
+      "title": "CourseEnrollment",
+      "description": "Student enrollment or purchase record for a course or test series",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "pricePaid": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["free", "upi", "card", "demo"] },
+        "enrolledAt": { "type": "string", "minLength": 1, "maxLength": 100 }
+      },
+      "required": ["courseId", "userId", "courseTitle", "examId", "pricePaid", "paymentMethod", "enrolledAt"]
+    },
+    "WeeklyTask": {
+      "title": "WeeklyTask",
+      "description": "Student custom daily goal or task scheduled over the upcoming week with optional reminder",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "dateStr": { "type": "string", "minLength": 10, "maxLength": 12 },
+        "reminderTime": { "type": "string", "maxLength": 10 },
+        "isCompleted": { "type": "boolean" },
+        "reminded": { "type": "boolean" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 100 }
+      },
+      "required": ["id", "userId", "title", "dateStr", "isCompleted", "createdAt"]
+    },
+    "CourseChapter": {
+      "title": "CourseChapter",
+      "description": "Subject-wise chapter inside an admin-managed course",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "enum": ["physics", "chemistry", "mathematics", "biology", "english", "reasoning", "general-awareness"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "orderIndex": { "type": "number" },
+        "summary": { "type": "string", "maxLength": 400 },
+        "isPublished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "subject", "title", "orderIndex", "summary", "isPublished", "updatedAt"]
+    },
+    "CourseItem": {
+      "title": "CourseItem",
+      "description": "Admin-managed lecture, note, resource file, or practice question inside a course chapter",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "enum": ["physics", "chemistry", "mathematics", "biology", "english", "reasoning", "general-awareness"] },
+        "itemType": { "type": "string", "enum": ["lecture", "note", "resource", "question"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "orderIndex": { "type": "number" },
+        "body": { "type": "string", "maxLength": 4000 },
+        "url": { "type": "string", "maxLength": 600 },
+        "durationLabel": { "type": "string", "maxLength": 40 },
+        "resourceKind": { "type": "string", "enum": ["pdf", "slides", "sheet", "link", "other"] },
+        "options": { "type": "array", "description": "Bounded up to 6 options for MCQ questions" },
+        "correctAnswerText": { "type": "string", "maxLength": 200 },
+        "marks": { "type": "number" },
+        "negativeMarks": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "chapterId", "subject", "itemType", "title", "orderIndex", "isPublished", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Role-based allowlist for panel administrators"
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Admin-created test series and study courses (read-only for students)"
+    },
+    "/courses/{courseId}/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/CourseChapter" },
+      "description": "Admin-managed subject-wise chapters within a course"
+    },
+    "/courses/{courseId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/CourseItem" },
+      "description": "Admin-managed lectures, notes, resources, and practice questions within a course chapter"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles partitioned by Auth UID"
+    },
+    "/users/{userId}/testResults/{resultId}": {
+      "schema": { "$ref": "#/entities/TestResult" },
+      "description": "Historical test results and scores for a specific user"
+    },
+    "/users/{userId}/dailyChallenges/{docId}": {
+      "schema": { "$ref": "#/entities/UserDailyChallenges" },
+      "description": "Daily streak challenges tracking for a user"
+    },
+    "/users/{userId}/enrollments/{courseId}": {
+      "schema": { "$ref": "#/entities/CourseEnrollment" },
+      "description": "Course and test series enrollments owned by the user"
+    },
+    "/users/{userId}/weeklyTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/WeeklyTask" },
+      "description": "Student custom daily goals and 1-week task planner with reminders"
+    },
+    "/tests/{testId}": {
+      "schema": { "$ref": "#/entities/Test" },
+      "description": "Managed mock tests and chapter test catalog"
+    },
+    "/tests/{testId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Individual questions belonging to a specific test"
+    },
+    "/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/Topic" },
+      "description": "Practice vault topic modules"
+    },
+    "/examSchedules/{examId}": {
+      "schema": { "$ref": "#/entities/ExamSchedule" },
+      "description": "Official exam target dates driving student countdown timers"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Broadcast banners targeted to exams or all students"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable log of admin mutations"
+    }
+  }
+}

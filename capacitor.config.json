@@ -1,0 +1,8 @@
+{
+  "appId": "com.prepvault.app",
+  "appName": "PrepVault",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
