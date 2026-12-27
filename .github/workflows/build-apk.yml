@@ -32,13 +32,13 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install project dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Build web app
         run: npm run build
 
       - name: Install Capacitor CLI and Android platform
-        run: npm install --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
 
       - name: Add Android project if missing
         run: |
@@ -49,11 +49,18 @@ jobs:
       - name: Sync web build into Android project
         run: npx cap sync android
 
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          fi
+
       - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Verify debug APK
         id: verify_apk
