@@ -1,4 +1,4 @@
-import { ExamInfo, ExamType, Test, Topic, LeaderboardEntry, SubjectType, DailyChallenge } from '../types';
+import { ExamInfo, ExamType, Test, Topic, LegacyLeaderboardEntry, SubjectType, DailyChallenge } from '../types';
 
 export const EXAMS_LIST: ExamInfo[] = [
   {
@@ -1002,7 +1002,7 @@ export const SAMPLE_TESTS: Test[] = [
   },
 ];
 
-export const INITIAL_LEADERBOARD: LeaderboardEntry[] = [];
+export const INITIAL_LEADERBOARD: LegacyLeaderboardEntry[] = [];
 
 export const INITIAL_DAILY_CHALLENGES: DailyChallenge[] = [];
 

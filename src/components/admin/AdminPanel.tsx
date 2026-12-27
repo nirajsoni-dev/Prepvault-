@@ -1,22 +1,38 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
+  AdminTab,
   AdminUser,
   Announcement,
   AuditLog,
+  CustomRoleDefinition,
   EnrollmentOrder,
   ManagedCourse,
   ManagedExamSchedule,
+  ManagedSubject,
   ManagedTest,
   ManagedTopic,
+  PyqQuestion,
   User,
+  XpLevel,
 } from '../../types';
+import {
+  formatExamShortNames,
+  formatScopeBadge,
+  getAccessibleExams,
+  getAllowedTabsForScope,
+  getRoleDefinition,
+  isExamRestrictedScope,
+} from '../../utils/rbac';
 import {
   adminFetchAdmins,
   adminFetchAllCourses,
   adminFetchAllLiveLectures,
+  adminFetchAllPyqs,
   adminFetchAllTests,
+  adminFetchAllTestSubjects,
   adminFetchAllTopics,
+  adminFetchAllXpLevels,
   adminFetchAnnouncements,
   adminFetchAuditLogs,
   adminFetchExamSchedules,
@@ -25,7 +41,9 @@ import {
   adminSeedExamSchedules,
   adminSeedStarterTests,
   adminSeedStarterTopics,
+  adminSeedStarterXpLevels,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  fetchCustomRoles,
 } from '../../firebase/adminService';
 import { auth } from '../../firebase/config';
 import { AdminOverview } from './AdminOverview';
@@ -38,10 +56,13 @@ import { TestsManager } from './TestsManager';
 import { PdfToTestConverter } from './PdfToTestConverter';
 import { QuestionsManager } from './QuestionsManager';
 import { TopicsManager } from './TopicsManager';
+import { PyqManager } from './PyqManager';
 import { SchedulesManager } from './SchedulesManager';
 import { AnnouncementsManager } from './AnnouncementsManager';
+import { XpLevelsManager } from './XpLevelsManager';
 import { AccessAndLogsManager } from './AccessAndLogsManager';
 import {
+  Archive,
   ArrowLeft,
   BookOpen,
   Calendar,
@@ -57,24 +78,12 @@ import {
   Receipt,
   RefreshCw,
   Shield,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
 
-type AdminTab =
-  | 'overview'
-  | 'live_classes'
-  | 'courses'
-  | 'course_content'
-  | 'orders'
-  | 'students'
-  | 'tests'
-  | 'pdf_import'
-  | 'questions'
-  | 'topics'
-  | 'schedules'
-  | 'announcements'
-  | 'access';
+
 
 const NAV_GROUPS: {
   label: string;
@@ -96,6 +105,7 @@ const NAV_GROUPS: {
       { id: 'pdf_import', label: 'PDF to Test', icon: FileUp },
       { id: 'questions', label: 'Question Bank', icon: ListChecks },
       { id: 'topics', label: 'Practice Topics', icon: BookOpen },
+      { id: 'pyqs', label: 'PYQ Bank', icon: Archive },
     ],
   },
   {
@@ -110,6 +120,7 @@ const NAV_GROUPS: {
     items: [
       { id: 'schedules', label: 'Exam Schedules', icon: Calendar },
       { id: 'announcements', label: 'Announcements', icon: Megaphone },
+      { id: 'xp_levels', label: 'XP Hub Levels', icon: Trophy },
       { id: 'access', label: 'Access & Logs', icon: Shield },
     ],
   },
@@ -121,7 +132,7 @@ export const AdminPanel: React.FC = () => {
   const {
     isAuthReady,
     isAdmin,
-    adminRole,
+    adminScope,
     isFirebaseConnected,
     signInWithGoogle,
     firebaseAuthError,
@@ -129,8 +140,42 @@ export const AdminPanel: React.FC = () => {
     refreshCloudCatalog,
   } = useApp();
 
+  const roleDef = useMemo(
+    () => getRoleDefinition(adminScope.role, adminScope.customRole),
+    [adminScope.role, adminScope.customRoleId, adminScope.customRole]
+  );
+  const allowedTabs = useMemo(
+    () => getAllowedTabsForScope(adminScope),
+    [adminScope.role, adminScope.customRoleId, adminScope.customRole]
+  );
+  const assignedExamsKey = adminScope.assignedExams.join(',');
+  const isExamRestricted = useMemo(
+    () => isExamRestrictedScope(adminScope),
+    [adminScope.role, adminScope.customRoleId, adminScope.customRole, assignedExamsKey]
+  );
+  const allowedExamIds = useMemo(
+    () => (isExamRestricted ? getAccessibleExams(adminScope) : undefined),
+    [isExamRestricted, adminScope.role, adminScope.customRoleId, adminScope.customRole, assignedExamsKey]
+  );
+  const visibleNavGroups = useMemo(
+    () =>
+      NAV_GROUPS.map(g => ({
+        ...g,
+        items: g.items.filter(item => allowedTabs.includes(item.id)),
+      })).filter(g => g.items.length > 0),
+    [allowedTabs]
+  );
+  const visibleNavItems = useMemo(() => visibleNavGroups.flatMap(g => g.items), [visibleNavGroups]);
+  const isGlobalRole = adminScope.role === 'super_admin' || adminScope.role === 'admin';
+
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (isAdmin && !allowedTabs.includes(activeTab) && allowedTabs.length > 0) {
+      setActiveTab(allowedTabs[0]);
+    }
+  }, [isAdmin, activeTab, allowedTabs]);
 
   const [users, setUsers] = useState<User[]>([]);
   const [courses, setCourses] = useState<ManagedCourse[]>([]);
@@ -138,9 +183,13 @@ export const AdminPanel: React.FC = () => {
   const [liveNowCount, setLiveNowCount] = useState(0);
   const [tests, setTests] = useState<ManagedTest[]>([]);
   const [topics, setTopics] = useState<ManagedTopic[]>([]);
+  const [testSubjects, setTestSubjects] = useState<ManagedSubject[]>([]);
+  const [pyqs, setPyqs] = useState<PyqQuestion[]>([]);
   const [schedules, setSchedules] = useState<ManagedExamSchedule[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [xpLevels, setXpLevels] = useState<XpLevel[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [customRoles, setCustomRoles] = useState<CustomRoleDefinition[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(false);
   const [seedingKey, setSeedingKey] = useState<string | null>(null);
@@ -170,16 +219,51 @@ export const AdminPanel: React.FC = () => {
     if (!isAdmin || !auth.currentUser) return;
     setLoading(true);
     try {
-      const [uList, cList, tList, topList, sList, aList, admList, logList, oList] = await Promise.all([
-        adminFetchUsers(100),
-        adminFetchAllCourses(100),
-        adminFetchAllTests(100),
-        adminFetchAllTopics(150),
-        adminFetchExamSchedules(),
-        adminFetchAnnouncements(50),
-        adminFetchAdmins(),
-        adminFetchAuditLogs(50),
-        adminFetchOrders(200).catch(() => []),
+      const role = adminScope.role;
+      const scopeArg = isExamRestricted && allowedExamIds && allowedExamIds.length > 0
+        ? allowedExamIds
+        : undefined;
+      const canFetchUsers =
+        isGlobalRole ||
+        role === 'finance_manager' ||
+        role === 'support_agent' ||
+        role === 'community_manager' ||
+        role === 'analyst' ||
+        Boolean(role === 'custom' && (roleDef.canManageStudents || roleDef.canManageOrders || roleDef.canManageAnnouncements));
+      const canFetchOrders =
+        isGlobalRole ||
+        role === 'finance_manager' ||
+        role === 'support_agent' ||
+        role === 'analyst' ||
+        Boolean(role === 'custom' && roleDef.canManageOrders);
+      const canFetchCourses =
+        allowedTabs.includes('courses') ||
+        allowedTabs.includes('course_content') ||
+        allowedTabs.includes('live_classes') ||
+        allowedTabs.includes('xp_levels') ||
+        (allowedTabs.includes('announcements') && role !== 'support_agent');
+      const canFetchTests = allowedTabs.includes('tests') || allowedTabs.includes('questions');
+      const canFetchTopics = allowedTabs.includes('topics');
+      const canFetchSubjects = allowedTabs.includes('tests') || allowedTabs.includes('pyqs');
+      const canFetchPyqs = allowedTabs.includes('pyqs');
+      const canFetchSchedules = allowedTabs.includes('schedules');
+      const canFetchAnnouncements = allowedTabs.includes('announcements');
+      const canFetchXp = allowedTabs.includes('xp_levels');
+
+      const [uList, cList, tList, topList, sList, aList, admList, logList, oList, xpList, roleList, subjList, pyqList] = await Promise.all([
+        canFetchUsers ? adminFetchUsers(100).catch(() => []) : Promise.resolve([]),
+        canFetchCourses ? adminFetchAllCourses(100, scopeArg).catch(() => []) : Promise.resolve([]),
+        canFetchTests ? adminFetchAllTests(100, scopeArg).catch(() => []) : Promise.resolve([]),
+        canFetchTopics ? adminFetchAllTopics(150, scopeArg).catch(() => []) : Promise.resolve([]),
+        canFetchSchedules ? adminFetchExamSchedules(scopeArg).catch(() => []) : Promise.resolve([]),
+        canFetchAnnouncements ? adminFetchAnnouncements(50, scopeArg).catch(() => []) : Promise.resolve([]),
+        isGlobalRole ? adminFetchAdmins().catch(() => []) : Promise.resolve([]),
+        isGlobalRole ? adminFetchAuditLogs(50).catch(() => []) : Promise.resolve([]),
+        canFetchOrders ? adminFetchOrders(200).catch(() => []) : Promise.resolve([]),
+        canFetchXp ? adminFetchAllXpLevels(150, scopeArg).catch(() => []) : Promise.resolve([]),
+        isGlobalRole ? fetchCustomRoles().catch(() => []) : Promise.resolve([]),
+        canFetchSubjects ? adminFetchAllTestSubjects(120).catch(() => []) : Promise.resolve([]),
+        canFetchPyqs ? adminFetchAllPyqs(scopeArg, 400).catch(() => []) : Promise.resolve([]),
       ]);
       setUsers(uList);
       setCourses(cList);
@@ -190,21 +274,28 @@ export const AdminPanel: React.FC = () => {
       setAdmins(admList);
       setAuditLogs(logList);
       setOrders(oList);
+      setXpLevels(xpList);
+      setCustomRoles(roleList);
+      setTestSubjects(subjList);
+      setPyqs(pyqList);
       if (tList.length > 0 && !selectedQuestionTestId) {
         setSelectedQuestionTestId(tList[0].id);
       }
-      // Check how many classes are currently live across batches
-      adminFetchAllLiveLectures(cList)
-        .then(allLive => {
-          setLiveNowCount(allLive.filter(r => r.item.liveStatus === 'live').length);
-        })
-        .catch(() => {});
+      if (allowedTabs.includes('live_classes') || allowedTabs.includes('overview')) {
+        adminFetchAllLiveLectures(cList)
+          .then(allLive => {
+            setLiveNowCount(allLive.filter(r => r.item.liveStatus === 'live').length);
+          })
+          .catch(() => {});
+      } else {
+        setLiveNowCount(0);
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to load admin data from Firestore.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, selectedQuestionTestId, showToast]);
+  }, [isAdmin, adminScope.role, roleDef, isExamRestricted, isGlobalRole, allowedExamIds, allowedTabs, selectedQuestionTestId, showToast]);
 
   useEffect(() => {
     if (isAuthReady && isAdmin) {
@@ -254,6 +345,19 @@ export const AdminPanel: React.FC = () => {
       await loadAllData();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to seed schedules.', 'error');
+    } finally {
+      setSeedingKey(null);
+    }
+  };
+
+  const handleSeedXpLevels = async (examId: 'global' | Parameters<typeof adminSeedStarterXpLevels>[0] = 'global') => {
+    setSeedingKey('xp_levels');
+    try {
+      const count = await adminSeedStarterXpLevels(examId);
+      showToast(`Loaded ${count} default XP Hub levels`);
+      await loadAllData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load default XP levels.', 'error');
     } finally {
       setSeedingKey(null);
     }
@@ -313,7 +417,7 @@ export const AdminPanel: React.FC = () => {
     );
   }
 
-  const activeNav = ALL_NAV_ITEMS.find(n => n.id === activeTab) || ALL_NAV_ITEMS[0];
+  const activeNav = visibleNavItems.find(n => n.id === activeTab) || visibleNavItems[0] || ALL_NAV_ITEMS[0];
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-slate-900 flex">
@@ -352,7 +456,7 @@ export const AdminPanel: React.FC = () => {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {NAV_GROUPS.map(group => (
+          {visibleNavGroups.map(group => (
             <div key={group.label} className="space-y-1">
               <div className="px-3 text-[11px] font-medium text-slate-500">{group.label}</div>
               {group.items.map(item => {
@@ -393,12 +497,15 @@ export const AdminPanel: React.FC = () => {
         </nav>
 
         <div className="p-4 border-t border-white/10 space-y-3 shrink-0">
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-1">
             <div className="text-xs font-semibold text-white truncate">
               {auth.currentUser?.displayName || 'Administrator'}
             </div>
             <div className="text-[11px] text-slate-400 truncate">
-              {auth.currentUser?.email} · {adminRole === 'super_admin' ? 'Owner' : adminRole || 'Admin'}
+              {auth.currentUser?.email}
+            </div>
+            <div className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[10px] font-semibold text-emerald-300 max-w-full truncate">
+              {formatScopeBadge(adminScope)}
             </div>
           </div>
           <button
@@ -459,7 +566,28 @@ export const AdminPanel: React.FC = () => {
 
         {/* Scrollable Workspace Viewport */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className="max-w-6xl mx-auto">
+          <div className="max-w-6xl mx-auto space-y-5">
+            {(isExamRestricted || roleDef.isReadOnly) && (
+              <div
+                className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  roleDef.isReadOnly
+                    ? 'bg-slate-100 border-slate-200 text-slate-700'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <span>
+                  <strong>{roleDef.label}</strong>
+                  {isExamRestricted
+                    ? ` · Scoped strictly to: ${formatExamShortNames(allowedExamIds)}`
+                    : ''}
+                  {roleDef.isReadOnly ? ' · Read-only viewing permissions' : ''}
+                </span>
+                {!roleDef.canDeleteContent && !roleDef.isReadOnly && (
+                  <span className="text-[11px] opacity-80">Delete disabled for this role</span>
+                )}
+              </div>
+            )}
+
             {activeTab === 'overview' && (
               <AdminOverview
                 users={users}
@@ -473,6 +601,14 @@ export const AdminPanel: React.FC = () => {
                 auditLogs={auditLogs}
                 loading={loading}
                 seedingKey={seedingKey}
+                allowedTabs={allowedTabs}
+                allowedExamIds={allowedExamIds}
+                roleLabel={roleDef.shortLabel}
+                scopeSummary={
+                  isExamRestricted
+                    ? `Showing data strictly for ${formatExamShortNames(allowedExamIds)}.`
+                    : roleDef.description
+                }
                 onNavigate={tab => setActiveTab(tab as AdminTab)}
                 onSeedTests={handleSeedTests}
                 onSeedTopics={handleSeedTopics}
@@ -532,6 +668,9 @@ export const AdminPanel: React.FC = () => {
                 courses={courses}
                 tests={tests}
                 loading={loading}
+                allowedExamIds={allowedExamIds}
+                canDelete={roleDef.canDeleteContent}
+                isReadOnly={!roleDef.canEditContent}
                 onRefresh={loadAllData}
                 onOpenContentForCourse={courseId => {
                   setSelectedCourseForAction(courseId);
@@ -565,10 +704,16 @@ export const AdminPanel: React.FC = () => {
               <TestsManager
                 tests={tests}
                 courses={courses}
+                subjects={testSubjects}
                 loading={loading}
+                allowedExamIds={allowedExamIds}
+                canDelete={roleDef.canDeleteContent}
+                isReadOnly={!roleDef.canEditContent}
                 openCreateNonce={newTestNonce}
                 defaultCourseId={selectedCourseForAction}
                 onRefresh={loadAllData}
+                onRefreshSubjects={loadAllData}
+                onRefreshTestTabs={refreshCloudCatalog}
                 onSeedTests={handleSeedTests}
                 onOpenQuestions={testId => {
                   setSelectedQuestionTestId(testId);
@@ -586,6 +731,7 @@ export const AdminPanel: React.FC = () => {
             {activeTab === 'pdf_import' && (
               <PdfToTestConverter
                 courses={courses}
+                allowedExamIds={allowedExamIds}
                 defaultCourseId={selectedCourseForAction}
                 onSaved={async newTestId => {
                   await loadAllData();
@@ -611,8 +757,24 @@ export const AdminPanel: React.FC = () => {
               <TopicsManager
                 topics={topics}
                 loading={loading}
+                allowedExamIds={allowedExamIds}
+                canDelete={roleDef.canDeleteContent}
                 onRefresh={loadAllData}
                 onSeedTopics={handleSeedTopics}
+                onToast={showToast}
+                onConfirm={setConfirmState}
+              />
+            )}
+
+            {activeTab === 'pyqs' && (
+              <PyqManager
+                pyqs={pyqs}
+                subjects={testSubjects}
+                loading={loading}
+                allowedExamIds={allowedExamIds}
+                canDelete={roleDef.canDeleteContent}
+                isReadOnly={!roleDef.canEditContent}
+                onRefresh={loadAllData}
                 onToast={showToast}
                 onConfirm={setConfirmState}
               />
@@ -622,6 +784,7 @@ export const AdminPanel: React.FC = () => {
               <SchedulesManager
                 schedules={schedules}
                 loading={loading}
+                allowedExamIds={allowedExamIds}
                 onRefresh={loadAllData}
                 onSeedSchedules={handleSeedSchedules}
                 onToast={showToast}
@@ -634,8 +797,32 @@ export const AdminPanel: React.FC = () => {
                 courses={courses}
                 users={users}
                 loading={loading}
+                allowedExamIds={allowedExamIds}
+                allowAllTarget={!isExamRestricted}
+                canUseBatchTab={adminScope.role !== 'support_agent'}
+                canUseStudentTab={
+                  isGlobalRole ||
+                  adminScope.role === 'community_manager' ||
+                  adminScope.role === 'support_agent' ||
+                  Boolean(adminScope.role === 'custom' && roleDef.canManageAnnouncements)
+                }
                 openCreateNonce={newAnnNonce}
                 onRefresh={loadAllData}
+                onToast={showToast}
+                onConfirm={setConfirmState}
+              />
+            )}
+
+            {activeTab === 'xp_levels' && (
+              <XpLevelsManager
+                levels={xpLevels}
+                courses={courses}
+                users={users}
+                loading={loading}
+                allowedExamIds={allowedExamIds}
+                isGlobalRole={isGlobalRole}
+                onRefresh={loadAllData}
+                onSeedLevels={handleSeedXpLevels}
                 onToast={showToast}
                 onConfirm={setConfirmState}
               />
@@ -644,8 +831,10 @@ export const AdminPanel: React.FC = () => {
             {activeTab === 'access' && (
               <AccessAndLogsManager
                 admins={admins}
+                customRoles={customRoles}
                 auditLogs={auditLogs}
                 loading={loading}
+                canManageRoles={roleDef.canManageRoles}
                 onRefresh={loadAllData}
                 onToast={showToast}
                 onConfirm={setConfirmState}

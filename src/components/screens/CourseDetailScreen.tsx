@@ -13,6 +13,7 @@ import {
   getCourseSubjectLabel,
   getCourseSubjects,
 } from '../../utils/courseMeta';
+import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
 import { formatScheduledDate, getSafeVideoEmbed } from '../../utils/lectureVideo';
 import { LecturePlayerModal } from '../course/LecturePlayerModal';
 import { CheckoutConfirmPayload, CourseCheckoutModal } from '../course/CourseCheckoutModal';
@@ -463,15 +464,45 @@ export const CourseDetailScreen: React.FC = () => {
         {!selectedSection ? (
           <>
             {/* Course Overview Card */}
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-3">
-              <div className="space-y-1.5">
-                <h2 className="font-display text-xl font-bold text-slate-900 leading-snug">
-                  {course.title}
-                </h2>
-                {course.description && (
-                  <p className="text-sm text-slate-600 leading-relaxed">{course.description}</p>
-                )}
-              </div>
+            <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden">
+              {course.bannerUrl && (
+                <div className={`relative h-32 sm:h-40 w-full overflow-hidden ${getBannerPreset(course.bannerUrl).gradientClass}`}>
+                  {isSafeImageBannerUrl(course.bannerUrl) && (
+                    <img
+                      src={course.bannerUrl}
+                      alt={course.title}
+                      className="absolute inset-0 w-full h-full object-cover"
+                      onError={e => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/25 to-transparent pointer-events-none" />
+                  <div className="absolute bottom-3 left-5 right-5 flex items-end justify-between gap-2 text-white">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-200 block truncate">
+                        {examsLabel} · {COURSE_TYPE_LABEL[course.courseType] || 'Program'}
+                        {course.batchTag ? ` · ${course.batchTag}` : ''}
+                      </span>
+                      <h2 className="font-display text-lg sm:text-xl font-bold leading-snug truncate">
+                        {course.title}
+                      </h2>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="p-5 space-y-3">
+                <div className="space-y-1.5">
+                  {!course.bannerUrl && (
+                    <h2 className="font-display text-xl font-bold text-slate-900 leading-snug">
+                      {course.title}
+                    </h2>
+                  )}
+                  {course.description && (
+                    <p className="text-sm text-slate-600 leading-relaxed">{course.description}</p>
+                  )}
+                </div>
 
               <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-100 text-xs text-slate-600 font-medium tabular-nums">
                 <span className="inline-flex items-center gap-1.5">
@@ -555,6 +586,7 @@ export const CourseDetailScreen: React.FC = () => {
                   </button>
                 </div>
               )}
+              </div>
             </div>
 
             {/* Live & Upcoming Classes */}

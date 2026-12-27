@@ -36,6 +36,10 @@ interface AnnouncementsManagerProps {
   courses: ManagedCourse[];
   users: User[];
   loading: boolean;
+  allowedExamIds?: ExamType[];
+  allowAllTarget?: boolean;
+  canUseBatchTab?: boolean;
+  canUseStudentTab?: boolean;
   openCreateNonce?: number;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, type?: 'success' | 'error') => void;
@@ -47,11 +51,21 @@ export const AnnouncementsManager: React.FC<AnnouncementsManagerProps> = ({
   courses,
   users,
   loading,
+  allowedExamIds,
+  allowAllTarget = true,
+  canUseBatchTab = true,
+  canUseStudentTab = true,
   openCreateNonce,
   onRefresh,
   onToast,
   onConfirm,
 }) => {
+  const availableExams = useMemo(
+    () => (allowedExamIds && allowedExamIds.length > 0
+      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
+      : EXAMS_LIST),
+    [allowedExamIds]
+  );
   const [activeTab, setActiveTab] = useState<NoticeTab>('public');
 
   // Public/Exam notice modal state
@@ -173,7 +187,10 @@ export const AnnouncementsManager: React.FC<AnnouncementsManagerProps> = ({
   // Public handlers
   const openCreatePublic = () => {
     setEditingPublic(null);
-    setPublicForm({ title: '', message: '', targetExam: 'all', priority: 'important', isActive: true });
+    const defaultTarget: ExamType | 'all' = allowAllTarget
+      ? 'all'
+      : availableExams[0]?.id || 'jee-main';
+    setPublicForm({ title: '', message: '', targetExam: defaultTarget, priority: 'important', isActive: true });
     setShowPublicModal(true);
   };
 
@@ -254,10 +271,10 @@ export const AnnouncementsManager: React.FC<AnnouncementsManagerProps> = ({
       {/* 3-Tab Switcher */}
       <div className="inline-flex p-1 bg-slate-200/70 rounded-xl flex-wrap">
         {[
-          { id: 'public' as const, label: 'Public / Exam', icon: Megaphone },
-          { id: 'batch' as const, label: 'Batch Notices', icon: BookOpen },
-          { id: 'student' as const, label: 'Direct to Student', icon: UserCheck },
-        ].map(tab => {
+          { id: 'public' as const, label: 'Public / Exam', icon: Megaphone, show: true },
+          { id: 'batch' as const, label: 'Batch Notices', icon: BookOpen, show: canUseBatchTab },
+          { id: 'student' as const, label: 'Direct to Student', icon: UserCheck, show: canUseStudentTab },
+        ].filter(tab => tab.show).map(tab => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
@@ -645,8 +662,8 @@ export const AnnouncementsManager: React.FC<AnnouncementsManagerProps> = ({
                     onChange={e => setPublicForm({ ...publicForm, targetExam: e.target.value as ExamType | 'all' })}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
                   >
-                    <option value="all">All students</option>
-                    {EXAMS_LIST.map(ex => (
+                    {allowAllTarget && <option value="all">All students</option>}
+                    {availableExams.map(ex => (
                       <option key={ex.id} value={ex.id}>{ex.shortName} only</option>
                     ))}
                   </select>

@@ -1,8 +1,10 @@
 import React, { useMemo } from 'react';
 import {
+  AdminTab,
   Announcement,
   AuditLog,
   EnrollmentOrder,
+  ExamType,
   ManagedExamSchedule,
   ManagedTest,
   ManagedTopic,
@@ -34,6 +36,10 @@ interface AdminOverviewProps {
   auditLogs: AuditLog[];
   loading: boolean;
   seedingKey: string | null;
+  allowedTabs?: AdminTab[];
+  allowedExamIds?: ExamType[];
+  roleLabel?: string;
+  scopeSummary?: string;
   onNavigate: (tab: string) => void;
   onSeedTests: () => void;
   onSeedTopics: () => void;
@@ -56,6 +62,10 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
   auditLogs,
   loading,
   seedingKey,
+  allowedTabs,
+  allowedExamIds,
+  roleLabel,
+  scopeSummary,
   onNavigate,
   onSeedTests,
   onSeedTopics,
@@ -65,6 +75,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
   onOpenCourses,
   onOpenPdf,
 }) => {
+  const canOpen = (tab: AdminTab) => !allowedTabs || allowedTabs.includes(tab);
   const publishedTestsCount = tests.filter(t => t.isPublished).length;
   const activeAlertsCount = announcements.filter(a => a.isActive).length;
 
@@ -79,7 +90,12 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
       ? Math.round(users.reduce((acc, u) => acc + (u.accuracy || 0), 0) / users.length)
       : 0;
 
-  const examCounts = EXAMS_LIST.map(exam => ({
+  const scopedExamsList =
+    allowedExamIds && allowedExamIds.length > 0
+      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
+      : EXAMS_LIST;
+
+  const examCounts = scopedExamsList.map(exam => ({
     id: exam.id,
     label: exam.shortName,
     count: users.filter(u => u.selectedExam === exam.id).length,
@@ -87,7 +103,12 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
   }));
   const maxExamCount = Math.max(1, ...examCounts.map(e => e.count));
 
-  const needsSeed = tests.length === 0 || topics.length === 0 || schedules.length === 0;
+  const needsSeed =
+    (!allowedExamIds || allowedExamIds.length === 0) &&
+    canOpen('tests') &&
+    canOpen('topics') &&
+    canOpen('schedules') &&
+    (tests.length === 0 || topics.length === 0 || schedules.length === 0);
 
   if (loading && users.length === 0 && tests.length === 0) {
     return (
@@ -111,28 +132,34 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
       {/* Modern Welcome Command Strip */}
       <div className="bg-[#0F172A] text-white rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="font-display text-xl font-bold tracking-tight">Command Center</h2>
+          <h2 className="font-display text-xl font-bold tracking-tight">
+            {roleLabel ? `${roleLabel} Workspace` : 'Command Center'}
+          </h2>
           <p className="text-sm text-slate-300 max-w-xl">
-            Manage live classes, batch pricing, student enrollments, mock tests, and broadcasts from one workspace.
+            {scopeSummary || 'Manage live classes, batch pricing, student enrollments, mock tests, and broadcasts from one workspace.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('live_classes')}
-            className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <Radio className="w-3.5 h-3.5" />
-            {liveNowCount > 0 ? `Live Classes (${liveNowCount})` : 'Host Live Class'}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenCourses}
-            className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors border border-white/15"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New Batch
-          </button>
+          {canOpen('live_classes') && (
+            <button
+              type="button"
+              onClick={() => onNavigate('live_classes')}
+              className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              {liveNowCount > 0 ? `Live Classes (${liveNowCount})` : 'Host Live Class'}
+            </button>
+          )}
+          {canOpen('courses') && (
+            <button
+              type="button"
+              onClick={onOpenCourses}
+              className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors border border-white/15"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Open Batches
+            </button>
+          )}
         </div>
       </div>
 
@@ -288,14 +315,14 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
 
           <div className="divide-y divide-slate-100 flex-1">
             {[
-              { label: 'Live Classes Studio', sub: 'Go live, polls & doubt desk', icon: Radio, onClick: () => onNavigate('live_classes') },
-              { label: 'Orders & Revenue', sub: 'Verify payments & grant access', icon: Receipt, onClick: () => onNavigate('orders') },
-              { label: 'Manage Batches & Pricing', sub: 'MRP, discounts & coupon codes', icon: GraduationCap, onClick: onOpenCourses },
-              { label: 'Import PDF to Test', sub: 'Extract MCQs from question PDF', icon: FileUp, onClick: onOpenPdf },
-              { label: 'Create Mock Test', sub: 'Full or chapter CBT test', icon: FileText, onClick: onOpenNewTest },
-              { label: 'Post Notice / Alert', sub: 'Broadcast to student Home', icon: Megaphone, onClick: onOpenNewAnnouncement },
-              { label: 'Inspect Students', sub: 'Profiles, XP & attempt logs', icon: Users, onClick: () => onNavigate('students') },
-            ].map(action => {
+              { tab: 'live_classes' as AdminTab, label: 'Live Classes Studio', sub: 'Go live, polls & doubt desk', icon: Radio, onClick: () => onNavigate('live_classes') },
+              { tab: 'orders' as AdminTab, label: 'Orders & Revenue', sub: 'Verify payments & grant access', icon: Receipt, onClick: () => onNavigate('orders') },
+              { tab: 'courses' as AdminTab, label: 'Manage Batches & Pricing', sub: 'MRP, discounts & coupon codes', icon: GraduationCap, onClick: onOpenCourses },
+              { tab: 'pdf_import' as AdminTab, label: 'Import PDF to Test', sub: 'Extract MCQs from question PDF', icon: FileUp, onClick: onOpenPdf },
+              { tab: 'tests' as AdminTab, label: 'Create Mock Test', sub: 'Full or chapter CBT test', icon: FileText, onClick: onOpenNewTest },
+              { tab: 'announcements' as AdminTab, label: 'Post Notice / Alert', sub: 'Broadcast to student Home', icon: Megaphone, onClick: onOpenNewAnnouncement },
+              { tab: 'students' as AdminTab, label: 'Inspect Students', sub: 'Profiles, XP & attempt logs', icon: Users, onClick: () => onNavigate('students') },
+            ].filter(action => canOpen(action.tab)).map(action => {
               const Icon = action.icon;
               return (
                 <button

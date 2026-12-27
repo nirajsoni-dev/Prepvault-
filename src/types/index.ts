@@ -81,8 +81,10 @@ export interface Test {
   courseId?: string;
   title: string;
   examId: ExamType;
-  category: 'Full Test' | 'Practice Test' | 'Subject Test' | 'Chapter Test';
-  subject?: SubjectType;
+  category: 'Full Test' | 'Part Test' | 'Practice Test' | 'Subject Test' | 'Chapter Test';
+  subject?: SubjectType | string;
+  chapter?: string;
+  bannerUrl?: string;
   totalQuestions: number;
   durationMinutes: number;
   totalMarks: number;
@@ -201,7 +203,7 @@ export interface DailyChallenge {
   };
 }
 
-export interface LeaderboardEntry {
+export interface LegacyLeaderboardEntry {
   rank: number;
   studentName: string;
   avatar: string;
@@ -239,24 +241,93 @@ export type MainTab =
   | 'courses' 
   | 'profile';
 
-export type AdminRole = 'super_admin' | 'admin' | 'editor';
+export type AdminRole =
+  | 'super_admin'
+  | 'admin'
+  | 'exam_admin'
+  | 'exam_editor'
+  | 'live_host'
+  | 'editor'
+  | 'test_manager'
+  | 'finance_manager'
+  | 'community_manager'
+  | 'support_agent'
+  | 'analyst'
+  | 'custom';
+
+export type AdminTab =
+  | 'overview'
+  | 'live_classes'
+  | 'courses'
+  | 'course_content'
+  | 'orders'
+  | 'students'
+  | 'tests'
+  | 'pdf_import'
+  | 'questions'
+  | 'topics'
+  | 'pyqs'
+  | 'schedules'
+  | 'announcements'
+  | 'xp_levels'
+  | 'access';
+
+export type RoleAccent = 'emerald' | 'indigo' | 'amber' | 'sky' | 'rose' | 'violet' | 'teal' | 'orange' | 'slate';
+
+export interface CustomRoleDefinition {
+  id: string;
+  name: string;
+  shortLabel: string;
+  description: string;
+  accent: RoleAccent;
+  allowedTabs: AdminTab[];
+  requiresExamScope: boolean;
+  canEditContent: boolean;
+  canDeleteContent: boolean;
+  canManageOrders: boolean;
+  canManageStudents: boolean;
+  canManageXpLevels: boolean;
+  canManageSchedules: boolean;
+  canManageAnnouncements: boolean;
+  canHostLive: boolean;
+  isReadOnly: boolean;
+  createdBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
 
 export interface AdminUser {
   uid: string;
   email: string;
   name: string;
   role: AdminRole;
+  customRoleId?: string;
+  assignedExams?: ExamType[];
+  title?: string;
+  isActive?: boolean;
   addedBy: string;
   createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface AdminScope {
+  role: AdminRole | null;
+  customRoleId?: string;
+  customRole?: CustomRoleDefinition | null;
+  assignedExams: ExamType[];
+  title?: string;
+  isActive: boolean;
 }
 
 export interface ManagedTest {
   id: string;
   title: string;
   examId: ExamType;
-  category: 'Full Test' | 'Practice Test' | 'Subject Test' | 'Chapter Test';
+  category: 'Full Test' | 'Part Test' | 'Practice Test' | 'Subject Test' | 'Chapter Test';
   courseId?: string;
-  subject?: SubjectType | '';
+  subject?: SubjectType | string;
+  chapter?: string;
+  bannerUrl?: string;
   totalQuestions: number;
   durationMinutes: number;
   totalMarks: number;
@@ -386,6 +457,7 @@ export interface ManagedCourse {
   couponCode?: string;
   couponDiscountPercent?: number;
   enrollmentsEnabled?: boolean;
+  bannerUrl?: string;
   highlights: string[];
   isPublished: boolean;
   createdBy: string;
@@ -554,3 +626,119 @@ export interface LiveLecturePollVote {
   votedAt?: string | null;
 }
 
+export interface XpLevel {
+  id: string;
+  level: number;
+  title: string;
+  minXp: number;
+  maxXp: number;
+  maintainXp?: number;
+  examId?: ExamType | 'global';
+  badge: string;
+  isActive: boolean;
+  updatedAt?: string | null;
+}
+
+export interface LeaderboardEntry {
+  userId: string;
+  displayName: string;
+  avatarUrl?: string;
+  examId: ExamType;
+  xp: number;
+  level: number;
+  rankTitle: string;
+  updatedAt?: string | null;
+}
+
+export interface BatchXpConfig {
+  courseId: string;
+  isEnabled: boolean;
+  groupSize: number;
+  promoteTopCount: number;
+  safeEndRank: number;
+  cycleLabel: string;
+  updatedAt?: string | null;
+}
+
+export type CohortOutcome = 'promoted' | 'stayed' | 'demoted' | 'new';
+export type CohortZone = 'promote' | 'safe' | 'demote';
+
+export interface BatchXpMember {
+  userId: string;
+  courseId: string;
+  displayName: string;
+  avatarUrl?: string;
+  xp: number;
+  level: number;
+  groupNumber: number;
+  lastOutcome?: CohortOutcome;
+  lastRank?: number;
+  updatedAt?: string | null;
+}
+
+export interface RankedBatchMember extends BatchXpMember {
+  rankInGroup: number;
+  zone: CohortZone;
+  projectedLevel: number;
+}
+
+export interface BatchCohortGroup {
+  groupNumber: number;
+  members: RankedBatchMember[];
+}
+
+export interface ManagedSubject {
+  id: string;
+  name: string;
+  slug: string;
+  examId: ExamType | 'all';
+  icon: string;
+  order: number;
+  isActive: boolean;
+  updatedAt?: string | null;
+}
+
+export interface PyqQuestion {
+  id: string;
+  examId: ExamType;
+  subject: string;
+  chapter: string;
+  year: number;
+  shift?: string;
+  questionText: string;
+  questionType: 'single' | 'numerical';
+  options?: { id: string; text: string }[];
+  correctAnswerText: string;
+  explanation: string;
+  difficulty: 'Easy' | 'Moderate' | 'Hard';
+  isActive: boolean;
+  createdBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export type TestTabId = 'full' | 'part' | 'subject' | 'chapter';
+
+export interface TestTabItemConfig {
+  id: TestTabId;
+  label: string;
+  enabled: boolean;
+  order: number;
+}
+
+export interface TestTabsConfig {
+  id: 'testTabs';
+  fullLabel: string;
+  fullEnabled: boolean;
+  fullOrder: number;
+  partLabel: string;
+  partEnabled: boolean;
+  partOrder: number;
+  subjectLabel: string;
+  subjectEnabled: boolean;
+  subjectOrder: number;
+  chapterLabel: string;
+  chapterEnabled: boolean;
+  chapterOrder: number;
+  updatedAt?: string | null;
+}

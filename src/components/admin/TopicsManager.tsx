@@ -7,6 +7,8 @@ import { BookOpen, Edit2, Plus, Search, Trash2, X } from 'lucide-react';
 interface TopicsManagerProps {
   topics: ManagedTopic[];
   loading: boolean;
+  allowedExamIds?: ExamType[];
+  canDelete?: boolean;
   onRefresh: () => Promise<void>;
   onSeedTopics: () => void;
   onToast: (msg: string, type?: 'success' | 'error') => void;
@@ -26,11 +28,19 @@ const SUBJECTS: SubjectType[] = [
 export const TopicsManager: React.FC<TopicsManagerProps> = ({
   topics,
   loading,
+  allowedExamIds,
+  canDelete = true,
   onRefresh,
   onSeedTopics,
   onToast,
   onConfirm,
 }) => {
+  const availableExams = useMemo(
+    () => (allowedExamIds && allowedExamIds.length > 0
+      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
+      : EXAMS_LIST),
+    [allowedExamIds]
+  );
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [showModal, setShowModal] = useState(false);
@@ -60,7 +70,7 @@ export const TopicsManager: React.FC<TopicsManagerProps> = ({
     setForm({
       name: '',
       subject: 'physics',
-      examId: 'jee-main',
+      examId: availableExams[0]?.id || 'jee-main',
       questionCount: 50,
       masteryPercentage: 60,
       isActive: true,
@@ -234,14 +244,16 @@ export const TopicsManager: React.FC<TopicsManagerProps> = ({
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(t)}
-                        className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md ml-1 cursor-pointer"
-                        title="Delete topic"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(t)}
+                          className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md ml-1 cursor-pointer"
+                          title="Delete topic"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -294,7 +306,7 @@ export const TopicsManager: React.FC<TopicsManagerProps> = ({
                     onChange={e => setForm({ ...form, examId: e.target.value as ExamType })}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
                   >
-                    {EXAMS_LIST.map(ex => (
+                    {availableExams.map(ex => (
                       <option key={ex.id} value={ex.id}>{ex.shortName}</option>
                     ))}
                   </select>

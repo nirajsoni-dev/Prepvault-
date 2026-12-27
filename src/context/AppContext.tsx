@@ -14,16 +14,21 @@ import {
   DailyChallenge,
   ChallengeCategory,
   AdminRole,
+  AdminScope,
   Announcement,
   ManagedCourse,
   ManagedExamSchedule,
   ManagedQuestion,
+  ManagedSubject,
   ManagedTest,
+  PyqQuestion,
   Question,
   CourseEnrollment,
   WeeklyTask,
   PaymentMethod,
-  StudentNotice
+  StudentNotice,
+  TestTabsConfig,
+  XpLevel
 } from '../types';
 import { 
   SAMPLE_TESTS, 
@@ -70,11 +75,31 @@ import {
   createOrderRecord,
   fetchActiveAnnouncements,
   fetchActiveExamSchedules,
+  fetchActivePyqs,
+  fetchActiveTestSubjects,
   fetchActiveTopics,
+  fetchActiveXpLevels,
   fetchPublicQuestionsForTest,
   fetchPublishedCourses,
-  fetchPublishedTests
+  fetchPublishedTests,
+  fetchTestTabsConfig,
+  syncUserLeaderboardEntry,
 } from '../firebase/adminService';
+import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
+import {
+  BUILTIN_DEFAULT_XP_LEVELS,
+  getEffectiveExamLevels,
+  resolveLevelWithMaintenance,
+} from '../utils/xpHub';
+
+const DEFAULT_XP_LEVELS: XpLevel[] = BUILTIN_DEFAULT_XP_LEVELS;
+
+function resolveTierForXp(xp: number, levels: XpLevel[], examId?: ExamType): XpLevel {
+  const effective = examId
+    ? getEffectiveExamLevels(levels, examId)
+    : (levels.length > 0 ? levels : DEFAULT_XP_LEVELS);
+  return resolveLevelWithMaintenance(xp, effective).currentTier;
+}
 
 const SYNTHETIC_USERNAME_DOMAIN = 'users.prepvault.app';
 
@@ -147,7 +172,17 @@ interface AppContextType {
   isAuthReady: boolean;
   isAdmin: boolean;
   adminRole: AdminRole | null;
+  adminScope: AdminScope;
   topics: Topic[];
+  testSubjects: ManagedSubject[];
+  testTabsConfig: TestTabsConfig;
+  pyqs: PyqQuestion[];
+  practicePyqFilter: { mode?: 'topics' | 'pyq'; subject?: string; chapter?: string; year?: number } | null;
+  setPracticePyqFilter: (filter: { mode?: 'topics' | 'pyq'; subject?: string; chapter?: string; year?: number } | null) => void;
+  openPracticePyq: (filter?: { mode?: 'topics' | 'pyq'; subject?: string; chapter?: string; year?: number }) => void;
+  activePracticePyqs: { title: string; subject: string; chapter?: string; year?: number; questions: PyqQuestion[] } | null;
+  startPyqPracticeSession: (payload: { title: string; subject: string; chapter?: string; year?: number; questions: PyqQuestion[] }) => void;
+  clearActivePracticePyqs: () => void;
   courses: ManagedCourse[];
   enrollments: CourseEnrollment[];
   weeklyTasks: WeeklyTask[];
@@ -194,11 +229,15 @@ interface AppContextType {
   incrementChallengeProgress: (category: ChallengeCategory, amount?: number) => void;
   simulateCompleteChallenge: (challengeId: string) => void;
   resetDailyChallenges: () => void;
+  xpLevels: XpLevel[];
   getUserLevelInfo: () => {
-    currentTier: typeof XP_LEVEL_TIERS[0];
-    nextTier?: typeof XP_LEVEL_TIERS[0];
+    currentTier: XpLevel;
+    nextTier?: XpLevel;
     progressPercent: number;
     xpToNext: number;
+    maintainXp: number;
+    isMaintaining: boolean;
+    maintainDeficit: number;
   };
   latestRewardNotification: { title: string; xp: number; bonus?: string } | null;
   dismissRewardNotification: () => void;
@@ -292,10 +331,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [studentNotices, setStudentNotices] = useState<StudentNotice[]>([]);
+  const [xpLevels, setXpLevels] = useState<XpLevel[]>(DEFAULT_XP_LEVELS);
   const [cloudExamSchedules, setCloudExamSchedules] = useState<Record<string, ManagedExamSchedule>>({});
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const [adminScope, setAdminScope] = useState<AdminScope>({
+    role: null,
+    assignedExams: [],
+    isActive: false,
+  });
   const otpConfirmationRef = React.useRef<ConfirmationResult | null>(null);
   const recaptchaRef = React.useRef<RecaptchaVerifier | null>(null);
   
@@ -319,6 +364,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [activeAttemptId, setActiveAttemptId] = useState<string | null>(null);
   const [activeResultId, setActiveResultId] = useState<string | null>(null);
   const [activePracticeTopic, setActivePracticeTopic] = useState<Topic | null>(null);
+  const [testSubjects, setTestSubjects] = useState<ManagedSubject[]>([]);
+  const [testTabsConfig, setTestTabsConfig] = useState<TestTabsConfig>(DEFAULT_TEST_TABS_CONFIG);
+  const [pyqs, setPyqs] = useState<PyqQuestion[]>([]);
+  const [practicePyqFilter, setPracticePyqFilter] = useState<{
+    mode?: 'topics' | 'pyq';
+    subject?: string;
+    chapter?: string;
+    year?: number;
+  } | null>(null);
+  const [activePracticePyqs, setActivePracticePyqs] = useState<{
+    title: string;
+    subject: string;
+    chapter?: string;
+    year?: number;
+    questions: PyqQuestion[];
+  } | null>(null);
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [leaderboardTab] = useState<'overall' | 'test-wise'>('overall');
 
@@ -384,15 +445,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const refreshCloudCatalog = async () => {
     try {
-      const [cloudTests, cloudCourses, cloudTopics, cloudSchedules, cloudAnnouncements] = await Promise.all([
+      const [
+        cloudTests,
+        cloudCourses,
+        cloudTopics,
+        cloudSchedules,
+        cloudAnnouncements,
+        cloudXpLevels,
+        cloudSubjects,
+        cloudPyqs,
+        cloudTestTabs,
+      ] = await Promise.all([
         fetchPublishedTests(50),
         fetchPublishedCourses(50),
         fetchActiveTopics(100),
         fetchActiveExamSchedules(),
         fetchActiveAnnouncements(10),
+        fetchActiveXpLevels(100),
+        fetchActiveTestSubjects(120),
+        fetchActivePyqs(undefined, 300),
+        fetchTestTabsConfig(),
       ]);
 
       setCourses(cloudCourses);
+      setTestSubjects(cloudSubjects);
+      setTestTabsConfig(cloudTestTabs);
+      setPyqs(cloudPyqs);
+      if (cloudXpLevels.length > 0) {
+        setXpLevels(cloudXpLevels);
+      }
 
       if (cloudTests.length > 0) {
         const mergedMap = new Map<string, Test>();
@@ -406,6 +487,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             examId: ct.examId,
             category: ct.category,
             subject: ct.subject || undefined,
+            chapter: ct.chapter || undefined,
+            bannerUrl: ct.bannerUrl || undefined,
             totalQuestions: ct.totalQuestions,
             durationMinutes: ct.durationMinutes,
             totalMarks: ct.totalMarks,
@@ -471,6 +554,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const roleRes = await checkIsAdmin(fbUser.uid);
           setIsAdmin(roleRes.isAdmin);
           setAdminRole(roleRes.role);
+          setAdminScope({
+            role: roleRes.role,
+            customRoleId: roleRes.customRoleId,
+            customRole: roleRes.customRole || null,
+            assignedExams: roleRes.assignedExams,
+            title: roleRes.title,
+            isActive: roleRes.isActive,
+          });
 
           // Fetch existing user doc from Firestore
           const cloudProfile = await fetchUserProfileFromFirestore(fbUser.uid);
@@ -541,6 +632,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setIsFirebaseConnected(false);
         setIsAdmin(false);
         setAdminRole(null);
+        setAdminScope({ role: null, assignedExams: [], isActive: false });
         setStudentNotices([]);
         setIsAuthReady(true);
       }
@@ -550,17 +642,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, []);
 
   // Persistence effects
+  const lastLeaderboardSyncRef = React.useRef<string>('');
   useEffect(() => {
     if (currentUser) {
       localStorage.setItem('prepvault_user', JSON.stringify(currentUser));
       // Sync with Firestore if logged in with Firebase
       if (auth.currentUser && auth.currentUser.uid === currentUser.id) {
         syncUserProfileToFirestore(currentUser).catch(err => console.debug('Firestore user sync error:', err));
+        const syncKey = `${currentUser.id}|${currentUser.selectedExam}|${currentUser.name}|${currentUser.avatarUrl || ''}|${currentUser.xp ?? 0}`;
+        if (lastLeaderboardSyncRef.current !== syncKey) {
+          const prevKey = lastLeaderboardSyncRef.current;
+          lastLeaderboardSyncRef.current = syncKey;
+          const tier = resolveTierForXp(currentUser.xp ?? 0, xpLevels, currentUser.selectedExam);
+          // On initial mount sync preserve admin-overridden level/title; on XP change update level naturally
+          const prevXpPart = prevKey ? prevKey.split('|')[4] : '';
+          const xpUnchanged = Boolean(prevKey) && prevXpPart === String(currentUser.xp ?? 0);
+          syncUserLeaderboardEntry(currentUser, tier.level, tier.title, !prevKey || xpUnchanged).catch(() => {});
+        }
       }
     } else {
       localStorage.removeItem('prepvault_user');
+      lastLeaderboardSyncRef.current = '';
     }
-  }, [currentUser]);
+  }, [currentUser, xpLevels]);
 
   useEffect(() => {
     localStorage.setItem('prepvault_attempts', JSON.stringify(attempts));
@@ -1249,7 +1353,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       const addedXp = Math.max(0, test.xpReward ?? 100);
       const newXp = (currentUser.xp ?? 0) + addedXp;
-      const currentTier = XP_LEVEL_TIERS.slice().reverse().find(t => newXp >= t.minXp) || XP_LEVEL_TIERS[0];
+      const currentTier = resolveTierForXp(newXp, xpLevels, selectedExam);
 
       setCurrentUser({
         ...currentUser,
@@ -1316,7 +1420,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     if (currentUser) {
       const newXp = (currentUser.xp ?? 0) + xpReward;
-      const currentTier = XP_LEVEL_TIERS.slice().reverse().find(t => newXp >= t.minXp) || XP_LEVEL_TIERS[0];
+      const currentTier = resolveTierForXp(newXp, xpLevels, selectedExam);
       const newFreezes = bonus?.includes('Streak Freeze Shield')
         ? (currentUser.streakFreezes ?? 0) + 1
         : (currentUser.streakFreezes ?? 0);
@@ -1348,7 +1452,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     if (currentUser) {
       const newXp = (currentUser.xp ?? 0) + bonusXp;
-      const currentTier = XP_LEVEL_TIERS.slice().reverse().find(t => newXp >= t.minXp) || XP_LEVEL_TIERS[0];
+      const currentTier = resolveTierForXp(newXp, xpLevels, selectedExam);
       setCurrentUser({
         ...currentUser,
         xp: newXp,
@@ -1380,7 +1484,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const ratio = Math.min(1, Math.max(0, timeSpentSeconds / Math.max(1, totalExpectedSeconds)));
     const earned = Math.max(1, Math.round(maxXp * ratio));
     const newXp = (currentUser.xp ?? 0) + earned;
-    const currentTier = XP_LEVEL_TIERS.slice().reverse().find(t => newXp >= t.minXp) || XP_LEVEL_TIERS[0];
+    const currentTier = resolveTierForXp(newXp, xpLevels, selectedExam);
 
     setCurrentUser(prev =>
       prev
@@ -1566,19 +1670,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const getUserLevelInfo = () => {
     const currentXp = currentUser?.xp ?? 0;
-    const currentTier = XP_LEVEL_TIERS.slice().reverse().find(t => currentXp >= t.minXp) || XP_LEVEL_TIERS[0];
-    const nextTier = XP_LEVEL_TIERS.find(t => t.level === currentTier.level + 1);
-
-    let progressPercent = 100;
-    let xpToNext = 0;
-    if (nextTier) {
-      const range = nextTier.minXp - currentTier.minXp;
-      const gained = currentXp - currentTier.minXp;
-      progressPercent = Math.min(100, Math.max(0, Math.round((gained / range) * 100)));
-      xpToNext = Math.max(0, nextTier.minXp - currentXp);
-    }
-
-    return { currentTier, nextTier, progressPercent, xpToNext };
+    const effective = getEffectiveExamLevels(xpLevels, selectedExam);
+    return resolveLevelWithMaintenance(currentXp, effective);
   };
 
   const viewSolutions = (resultId: string) => {
@@ -1592,9 +1685,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const startPracticeTopic = (topic: Topic) => {
+    setActivePracticePyqs(null);
     setActivePracticeTopic(topic);
     setCurrentScreen('practice_session');
   };
+
+  const openPracticePyq = (filter?: { mode?: 'topics' | 'pyq'; subject?: string; chapter?: string; year?: number }) => {
+    setPracticePyqFilter({ mode: 'pyq', ...(filter || {}) });
+    setActiveTab('practice');
+    setCurrentScreen('main');
+  };
+
+  const startPyqPracticeSession = (payload: {
+    title: string;
+    subject: string;
+    chapter?: string;
+    year?: number;
+    questions: PyqQuestion[];
+  }) => {
+    setActivePracticeTopic(null);
+    setActivePracticePyqs(payload);
+    setCurrentScreen('practice_session');
+  };
+
+  const clearActivePracticePyqs = () => setActivePracticePyqs(null);
 
   const openCourseDetail = (courseId: string) => {
     setActiveCourseId(courseId);
@@ -1629,17 +1743,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const getRecommendedTests = () => {
-    // Tests for currently selected exam
-    const examTests = tests.filter(t => t.examId === selectedExam);
-    return examTests.length > 0 ? examTests : tests.slice(0, 3);
+    // Strictly show only tests created for the student's selected exam
+    return tests.filter(t => t.examId === selectedExam);
   };
 
   const getLatestTests = () => {
-    return [...tests].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    // Strictly show only recently added tests for the student's selected exam
+    return tests
+      .filter(t => t.examId === selectedExam)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   };
 
   const getFilteredTests = (filter: 'All' | 'New' | 'Attempted' | 'Unattempted') => {
-    const examTests = tests.filter(t => t.examId === selectedExam || selectedExam === 'other');
+    const examTests = tests.filter(t => t.examId === selectedExam);
     const attemptedTestIds = new Set(results.map(r => r.testId));
 
     switch (filter) {
@@ -1679,7 +1795,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isAuthReady,
         isAdmin,
         adminRole,
+        adminScope,
         topics,
+        testSubjects,
+        testTabsConfig,
+        pyqs,
+        practicePyqFilter,
+        setPracticePyqFilter,
+        openPracticePyq,
+        activePracticePyqs,
+        startPyqPracticeSession,
+        clearActivePracticePyqs,
         courses,
         enrollments,
         weeklyTasks,
@@ -1707,6 +1833,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         incrementChallengeProgress,
         simulateCompleteChallenge,
         resetDailyChallenges,
+        xpLevels,
         getUserLevelInfo,
         latestRewardNotification,
         dismissRewardNotification,

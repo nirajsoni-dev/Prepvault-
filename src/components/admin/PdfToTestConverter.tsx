@@ -23,6 +23,7 @@ import {
 
 interface PdfToTestConverterProps {
   courses: ManagedCourse[];
+  allowedExamIds?: ExamType[];
   defaultCourseId?: string;
   onSaved: (testId: string) => Promise<void>;
   onToast: (msg: string, type?: 'success' | 'error') => void;
@@ -44,10 +45,15 @@ const MAX_PDF_BYTES = 12 * 1024 * 1024;
 
 export const PdfToTestConverter: React.FC<PdfToTestConverterProps> = ({
   courses,
+  allowedExamIds,
   defaultCourseId,
   onSaved,
   onToast,
 }) => {
+  const availableExams =
+    allowedExamIds && allowedExamIds.length > 0
+      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
+      : EXAMS_LIST;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Upload & extraction state
@@ -57,9 +63,11 @@ export const PdfToTestConverter: React.FC<PdfToTestConverterProps> = ({
   const [extractError, setExtractError] = useState<string | null>(null);
 
   // Pre-upload config
-  const [examId, setExamId] = useState<ExamType>('jee-main');
+  const [examId, setExamId] = useState<ExamType>(availableExams[0]?.id || 'jee-main');
   const [courseId, setCourseId] = useState<string>(defaultCourseId || '');
   const [category, setCategory] = useState<ManagedTest['category']>('Full Test');
+  const [testSubject, setTestSubject] = useState('');
+  const [testChapter, setTestChapter] = useState('');
   const [defaultPosMarks, setDefaultPosMarks] = useState(4);
   const [defaultNegMarks, setDefaultNegMarks] = useState(1);
 
@@ -329,6 +337,8 @@ export const PdfToTestConverter: React.FC<PdfToTestConverterProps> = ({
         examId,
         category,
         courseId: courseId || undefined,
+        subject: testSubject.trim() || undefined,
+        chapter: testChapter.trim() || undefined,
         totalQuestions: draftQuestions.length,
         durationMinutes: Math.max(1, Math.min(360, Number(draftDuration) || 45)),
         totalMarks,
@@ -395,7 +405,7 @@ export const PdfToTestConverter: React.FC<PdfToTestConverterProps> = ({
                   onChange={e => setExamId(e.target.value as ExamType)}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
                 >
-                  {EXAMS_LIST.map(ex => (
+                  {availableExams.map(ex => (
                     <option key={ex.id} value={ex.id}>{ex.shortName}</option>
                   ))}
                 </select>
@@ -407,11 +417,34 @@ export const PdfToTestConverter: React.FC<PdfToTestConverterProps> = ({
                   onChange={e => setCategory(e.target.value as ManagedTest['category'])}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
                 >
-                  <option value="Full Test">Full Test</option>
+                  <option value="Full Test">Mock Test (Full Syllabus)</option>
+                  <option value="Part Test">Part Test</option>
+                  <option value="Subject Test">Subject Wise Test</option>
+                  <option value="Chapter Test">Chapter Wise Test</option>
                   <option value="Practice Test">Practice Test</option>
-                  <option value="Subject Test">Subject Test</option>
-                  <option value="Chapter Test">Chapter Test</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Subject (optional)</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={testSubject}
+                  onChange={e => setTestSubject(e.target.value)}
+                  placeholder="e.g. Physics"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Chapter (optional)</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={testChapter}
+                  onChange={e => setTestChapter(e.target.value)}
+                  placeholder="e.g. Optics"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Default +Marks</label>
@@ -621,7 +654,7 @@ export const PdfToTestConverter: React.FC<PdfToTestConverterProps> = ({
                   onChange={e => setExamId(e.target.value as ExamType)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
                 >
-                  {EXAMS_LIST.map(ex => (
+                  {availableExams.map(ex => (
                     <option key={ex.id} value={ex.id}>{ex.shortName}</option>
                   ))}
                 </select>

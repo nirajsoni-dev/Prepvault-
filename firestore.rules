@@ -39,18 +39,210 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function hasActiveAdminDoc() {
+      return isVerified() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+             (!('isActive' in adminDoc()) || adminDoc().isActive == true);
+    }
+
     function isBootstrappedAdmin() {
       return isVerified() &&
              request.auth.token.email == 'nirajsoni9336ns@gmail.com';
     }
 
-    function isAdmin() {
+    function isSuperAdmin() {
       return isBootstrappedAdmin() ||
-             (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+             (hasActiveAdminDoc() && adminDoc().role == 'super_admin');
+    }
+
+    function isGlobalAdmin() {
+      return isSuperAdmin() ||
+             (hasActiveAdminDoc() && adminDoc().role == 'admin');
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || hasActiveAdminDoc();
+    }
+
+    function isRoleIn(roles) {
+      return hasActiveAdminDoc() && adminDoc().role in roles;
+    }
+
+    function hasCustomRole() {
+      return hasActiveAdminDoc() &&
+             adminDoc().role == 'custom' &&
+             ('customRoleId' in adminDoc()) &&
+             adminDoc().customRoleId is string &&
+             adminDoc().customRoleId.size() >= 1 &&
+             exists(/databases/$(database)/documents/customRoles/$(adminDoc().customRoleId));
+    }
+
+    function customRoleDoc() {
+      return get(/databases/$(database)/documents/customRoles/$(adminDoc().customRoleId)).data;
+    }
+
+    function customRoleMatchesExam(examId) {
+      return customRoleDoc().requiresExamScope == true
+        ? hasRequiredExamScope(examId)
+        : hasOptionalExamScope(examId);
+    }
+
+    function hasOptionalExamScope(examId) {
+      return !('assignedExams' in adminDoc()) ||
+             adminDoc().assignedExams.size() == 0 ||
+             (examId is string && examId in adminDoc().assignedExams);
+    }
+
+    function hasRequiredExamScope(examId) {
+      return ('assignedExams' in adminDoc()) &&
+             adminDoc().assignedExams.size() > 0 &&
+             (examId is string && examId in adminDoc().assignedExams);
+    }
+
+    function canAccessExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role in ['exam_admin', 'exam_editor'] && hasRequiredExamScope(examId)) ||
+               (adminDoc().role in ['live_host', 'test_manager', 'editor', 'community_manager', 'analyst'] && hasOptionalExamScope(examId)) ||
+               (hasCustomRole() && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canWriteTestExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role in ['exam_admin', 'exam_editor'] && hasRequiredExamScope(examId)) ||
+               (adminDoc().role in ['test_manager', 'editor'] && hasOptionalExamScope(examId)) ||
+               (hasCustomRole() && customRoleDoc().canEditContent == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canDeleteTestExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && hasRequiredExamScope(examId)) ||
+               (adminDoc().role == 'test_manager' && hasOptionalExamScope(examId)) ||
+               (hasCustomRole() && customRoleDoc().canDeleteContent == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canWriteCourseExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role in ['exam_admin', 'exam_editor'] && hasRequiredExamScope(examId)) ||
+               (adminDoc().role in ['live_host', 'editor'] && hasOptionalExamScope(examId)) ||
+               (hasCustomRole() && (customRoleDoc().canEditContent == true || customRoleDoc().canHostLive == true) && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canDeleteCourseExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && hasRequiredExamScope(examId)) ||
+               (hasCustomRole() && customRoleDoc().canDeleteContent == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canManageCourseNoticeExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && hasRequiredExamScope(examId)) ||
+               (adminDoc().role == 'community_manager' && hasOptionalExamScope(examId)) ||
+               (hasCustomRole() && customRoleDoc().canManageAnnouncements == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canManageScheduleExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && hasRequiredExamScope(examId)) ||
+               (adminDoc().role == 'community_manager' && hasOptionalExamScope(examId)) ||
+               (hasCustomRole() && customRoleDoc().canManageSchedules == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canManageAnnouncementTarget(targetExam) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && targetExam != 'all' && hasRequiredExamScope(targetExam)) ||
+               (adminDoc().role == 'community_manager' && (
+                 !('assignedExams' in adminDoc()) ||
+                 adminDoc().assignedExams.size() == 0 ||
+                 (targetExam != 'all' && targetExam in adminDoc().assignedExams)
+               )) ||
+               (adminDoc().role == 'support_agent' && targetExam == 'all') ||
+               (hasCustomRole() && customRoleDoc().canManageAnnouncements == true && customRoleDoc().isReadOnly == false && (
+                 customRoleDoc().requiresExamScope == true
+                   ? (targetExam != 'all' && hasRequiredExamScope(targetExam))
+                   : (!('assignedExams' in adminDoc()) || adminDoc().assignedExams.size() == 0 || (targetExam != 'all' && targetExam in adminDoc().assignedExams))
+               ))
+             ));
+    }
+
+    function canManageXpLevels() {
+      return isGlobalAdmin() ||
+             isRoleIn(['community_manager']) ||
+             (hasCustomRole() && customRoleDoc().canManageXpLevels == true && customRoleDoc().isReadOnly == false && customRoleDoc().requiresExamScope == false);
+    }
+
+    function canManageXpForExam(examId) {
+      return isGlobalAdmin() ||
+             isRoleIn(['community_manager']) ||
+             (hasActiveAdminDoc() && adminDoc().role == 'exam_admin' && examId != 'global' && hasRequiredExamScope(examId)) ||
+             (hasCustomRole() && customRoleDoc().canManageXpLevels == true && customRoleDoc().isReadOnly == false && examId != 'global' && customRoleMatchesExam(examId));
+    }
+
+    function canManageXpDoc(data) {
+      return (!('examId' in data) || data.examId == 'global')
+        ? canManageXpLevels()
+        : canManageXpForExam(data.examId);
+    }
+
+    function canManageBatchXpExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && hasRequiredExamScope(examId)) ||
+               (adminDoc().role == 'community_manager' && hasOptionalExamScope(examId)) ||
+               (hasCustomRole() && customRoleDoc().canManageXpLevels == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function canManageTestSubjects() {
+      return isGlobalAdmin() ||
+             isRoleIn(['test_manager', 'editor']) ||
+             (hasCustomRole() && customRoleDoc().canEditContent == true && customRoleDoc().isReadOnly == false);
+    }
+
+    function canManageOrders() {
+      return isGlobalAdmin() ||
+             isRoleIn(['finance_manager', 'support_agent']) ||
+             (hasCustomRole() && customRoleDoc().canManageOrders == true && customRoleDoc().isReadOnly == false);
+    }
+
+    function canListUsers() {
+      return isGlobalAdmin() ||
+             isRoleIn(['finance_manager', 'support_agent', 'community_manager', 'analyst']) ||
+             (hasCustomRole() && customRoleDoc().canManageStudents == true);
+    }
+
+    function canListOrders() {
+      return isGlobalAdmin() ||
+             isRoleIn(['finance_manager', 'support_agent', 'analyst']) ||
+             (hasCustomRole() && customRoleDoc().canManageOrders == true);
     }
 
     function isValidExamId(val) {
       return val is string && val in ['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'];
+    }
+
+    function isValidAssignedExams(items) {
+      return items is list &&
+             items.size() <= 7 &&
+             items.hasOnly(['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other']);
     }
 
     function isValidSubject(val) {
@@ -88,13 +280,27 @@ service cloud.firestore {
 
     function isValidAdminUser(data, adminId) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'addedBy', 'createdAt']) &&
-             data.keys().hasOnly(['uid', 'email', 'name', 'role', 'addedBy', 'createdAt']) &&
+             data.keys().hasOnly([
+               'uid', 'email', 'name', 'role', 'customRoleId', 'addedBy', 'createdAt',
+               'assignedExams', 'title', 'isActive', 'updatedAt'
+             ]) &&
              isValidId(data.uid) && data.uid == adminId &&
              isValidStringBounds(data.email, 3, 150) &&
              isValidStringBounds(data.name, 1, 100) &&
-             data.role is string && data.role in ['super_admin', 'admin', 'editor'] &&
+             data.role is string && data.role in [
+               'super_admin', 'admin', 'exam_admin', 'exam_editor',
+               'live_host', 'test_manager', 'editor', 'finance_manager',
+               'community_manager', 'support_agent', 'analyst', 'custom'
+             ] &&
              isValidStringBounds(data.addedBy, 1, 128) &&
-             data.createdAt is timestamp;
+             data.createdAt is timestamp &&
+             (!('customRoleId' in data) || isValidStringBounds(data.customRoleId, 0, 128)) &&
+             (!(data.role == 'custom') || (('customRoleId' in data) && isValidId(data.customRoleId))) &&
+             (!('assignedExams' in data) || isValidAssignedExams(data.assignedExams)) &&
+             (!(data.role in ['exam_admin', 'exam_editor']) || (('assignedExams' in data) && data.assignedExams.size() >= 1)) &&
+             (!('title' in data) || isValidStringBounds(data.title, 0, 80)) &&
+             (!('isActive' in data) || data.isActive is bool) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidUser(data) {
@@ -296,7 +502,7 @@ service cloud.firestore {
                'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'id', 'title', 'examId', 'category', 'courseId', 'subject', 'totalQuestions',
+               'id', 'title', 'examId', 'category', 'courseId', 'subject', 'chapter', 'bannerUrl', 'totalQuestions',
                'durationMinutes', 'totalMarks', 'positiveMarks', 'negativeMarks',
                'difficulty', 'isNew', 'isPublished', 'xpReward', 'instructions',
                'createdBy', 'createdAt', 'updatedAt'
@@ -304,9 +510,11 @@ service cloud.firestore {
              isValidId(data.id) && data.id == testId &&
              isValidStringBounds(data.title, 2, 160) &&
              isValidExamId(data.examId) &&
-             data.category is string && data.category in ['Full Test', 'Practice Test', 'Subject Test', 'Chapter Test'] &&
+             data.category is string && data.category in ['Full Test', 'Part Test', 'Practice Test', 'Subject Test', 'Chapter Test'] &&
              (!('courseId' in data) || isValidStringBounds(data.courseId, 0, 128)) &&
-             (!('subject' in data) || isValidStringBounds(data.subject, 0, 40)) &&
+             (!('subject' in data) || isValidStringBounds(data.subject, 0, 60)) &&
+             (!('chapter' in data) || isValidStringBounds(data.chapter, 0, 120)) &&
+             (!('bannerUrl' in data) || isValidStringBounds(data.bannerUrl, 0, 500)) &&
              data.totalQuestions is number && data.totalQuestions >= 0 && data.totalQuestions <= 300 &&
              data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 360 &&
              data.totalMarks is number && data.totalMarks >= 0 && data.totalMarks <= 2000 &&
@@ -435,7 +643,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'id', 'title', 'description', 'courseType', 'examId', 'examIds', 'subjects',
                'price', 'originalPrice', 'isFree', 'durationLabel',
-               'batchTag', 'teacherSubtitle', 'upiId', 'couponCode',
+               'batchTag', 'teacherSubtitle', 'bannerUrl', 'upiId', 'couponCode',
                'couponDiscountPercent', 'enrollmentsEnabled',
                'highlights', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
@@ -452,6 +660,7 @@ service cloud.firestore {
              isValidStringBounds(data.durationLabel, 0, 60) &&
              (!('batchTag' in data) || isValidStringBounds(data.batchTag, 0, 40)) &&
              (!('teacherSubtitle' in data) || isValidStringBounds(data.teacherSubtitle, 0, 100)) &&
+             (!('bannerUrl' in data) || isValidStringBounds(data.bannerUrl, 0, 500)) &&
              (!('upiId' in data) || isValidStringBounds(data.upiId, 0, 100)) &&
              (!('couponCode' in data) || isValidStringBounds(data.couponCode, 0, 32)) &&
              (!('couponDiscountPercent' in data) || (data.couponDiscountPercent is number && data.couponDiscountPercent >= 0 && data.couponDiscountPercent <= 90)) &&
@@ -642,32 +851,226 @@ service cloud.firestore {
              data.createdAt is timestamp;
     }
 
+    function isValidXpLevel(data, levelId) {
+      return data.keys().hasAll([
+               'id', 'level', 'title', 'minXp', 'maxXp', 'badge', 'isActive', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'level', 'title', 'minXp', 'maxXp', 'maintainXp', 'examId',
+               'badge', 'isActive', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == levelId &&
+             data.level is number && data.level >= 1 && data.level <= 500 &&
+             isValidStringBounds(data.title, 2, 80) &&
+             data.minXp is number && data.minXp >= 0 && data.minXp <= 10000000 &&
+             data.maxXp is number && data.maxXp > data.minXp && data.maxXp <= 10000000 &&
+             (!('maintainXp' in data) || (data.maintainXp is number && data.maintainXp >= 0 && data.maintainXp <= 10000000)) &&
+             (!('examId' in data) || (data.examId is string && data.examId in ['global', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'])) &&
+             isValidStringBounds(data.badge, 1, 16) &&
+             data.isActive is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'displayName', 'examId', 'xp', 'level', 'rankTitle', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'displayName', 'avatarUrl', 'examId', 'xp', 'level', 'rankTitle', 'updatedAt'
+             ]) &&
+             isValidId(data.userId) && data.userId == userId &&
+             isValidStringBounds(data.displayName, 1, 80) &&
+             (!('avatarUrl' in data) || isValidStringBounds(data.avatarUrl, 0, 500)) &&
+             isValidExamId(data.examId) &&
+             data.xp is number && data.xp >= 0 && data.xp <= 10000000 &&
+             data.level is number && data.level >= 1 && data.level <= 500 &&
+             isValidStringBounds(data.rankTitle, 1, 80) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidBatchXpConfig(data, courseId) {
+      return data.keys().hasAll([
+               'courseId', 'isEnabled', 'groupSize', 'promoteTopCount', 'safeEndRank', 'cycleLabel', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'courseId', 'isEnabled', 'groupSize', 'promoteTopCount', 'safeEndRank', 'cycleLabel', 'updatedAt'
+             ]) &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             data.isEnabled is bool &&
+             data.groupSize is number && data.groupSize >= 5 && data.groupSize <= 100 &&
+             data.promoteTopCount is number && data.promoteTopCount >= 1 && data.promoteTopCount <= data.groupSize &&
+             data.safeEndRank is number && data.safeEndRank >= data.promoteTopCount && data.safeEndRank <= data.groupSize &&
+             isValidStringBounds(data.cycleLabel, 1, 60) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidBatchXpMember(data, courseId, userId) {
+      return data.keys().hasAll([
+               'userId', 'courseId', 'displayName', 'xp', 'level', 'groupNumber', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'courseId', 'displayName', 'avatarUrl', 'xp', 'level',
+               'groupNumber', 'lastOutcome', 'lastRank', 'updatedAt'
+             ]) &&
+             isValidId(data.userId) && data.userId == userId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidStringBounds(data.displayName, 1, 80) &&
+             (!('avatarUrl' in data) || isValidStringBounds(data.avatarUrl, 0, 500)) &&
+             data.xp is number && data.xp >= 0 && data.xp <= 10000000 &&
+             data.level is number && data.level >= 1 && data.level <= 500 &&
+             data.groupNumber is number && data.groupNumber >= 1 && data.groupNumber <= 1000 &&
+             (!('lastOutcome' in data) || (data.lastOutcome is string && data.lastOutcome in ['promoted', 'stayed', 'demoted', 'new'])) &&
+             (!('lastRank' in data) || (data.lastRank is number && data.lastRank >= 1 && data.lastRank <= 100)) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCustomRole(data, roleId) {
+      return data.keys().hasAll([
+               'id', 'name', 'shortLabel', 'description', 'accent', 'allowedTabs',
+               'requiresExamScope', 'canEditContent', 'canDeleteContent',
+               'canManageOrders', 'canManageStudents', 'canManageXpLevels',
+               'canManageSchedules', 'canManageAnnouncements', 'canHostLive',
+               'isReadOnly', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'name', 'shortLabel', 'description', 'accent', 'allowedTabs',
+               'requiresExamScope', 'canEditContent', 'canDeleteContent',
+               'canManageOrders', 'canManageStudents', 'canManageXpLevels',
+               'canManageSchedules', 'canManageAnnouncements', 'canHostLive',
+               'isReadOnly', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == roleId &&
+             isValidStringBounds(data.name, 2, 80) &&
+             isValidStringBounds(data.shortLabel, 1, 24) &&
+             isValidStringBounds(data.description, 0, 300) &&
+             data.accent is string && data.accent in ['emerald', 'indigo', 'amber', 'sky', 'rose', 'violet', 'teal', 'orange', 'slate'] &&
+             data.allowedTabs is list && data.allowedTabs.size() >= 1 && data.allowedTabs.size() <= 15 &&
+             data.allowedTabs.hasOnly([
+               'overview', 'live_classes', 'courses', 'course_content', 'tests',
+               'pdf_import', 'questions', 'topics', 'pyqs', 'orders', 'students',
+               'schedules', 'announcements', 'xp_levels', 'access'
+             ]) &&
+             data.requiresExamScope is bool &&
+             data.canEditContent is bool &&
+             data.canDeleteContent is bool &&
+             data.canManageOrders is bool &&
+             data.canManageStudents is bool &&
+             data.canManageXpLevels is bool &&
+             data.canManageSchedules is bool &&
+             data.canManageAnnouncements is bool &&
+             data.canHostLive is bool &&
+             data.isReadOnly is bool &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidTestSubject(data, subjectId) {
+      return data.keys().hasAll([
+               'id', 'name', 'slug', 'examId', 'icon', 'order', 'isActive', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'name', 'slug', 'examId', 'icon', 'order', 'isActive', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == subjectId &&
+             isValidStringBounds(data.name, 1, 60) &&
+             data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$') &&
+             data.examId is string && data.examId in ['all', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'] &&
+             isValidStringBounds(data.icon, 0, 16) &&
+             data.order is number && data.order >= 0 && data.order <= 500 &&
+             data.isActive is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPyqQuestion(data, pyqId) {
+      return data.keys().hasAll([
+               'id', 'examId', 'subject', 'chapter', 'year', 'questionText',
+               'questionType', 'correctAnswerText', 'explanation', 'difficulty',
+               'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'examId', 'subject', 'chapter', 'year', 'shift',
+               'questionText', 'questionType', 'options', 'correctAnswerText',
+               'explanation', 'difficulty', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == pyqId &&
+             isValidExamId(data.examId) &&
+             isValidStringBounds(data.subject, 1, 60) &&
+             isValidStringBounds(data.chapter, 1, 120) &&
+             data.year is number && data.year >= 1990 && data.year <= 2035 &&
+             (!('shift' in data) || isValidStringBounds(data.shift, 0, 60)) &&
+             isValidStringBounds(data.questionText, 2, 2000) &&
+             data.questionType is string && data.questionType in ['single', 'numerical'] &&
+             (!('options' in data) || isValidOptionsList(data.options)) &&
+             isValidStringBounds(data.correctAnswerText, 1, 200) &&
+             isValidStringBounds(data.explanation, 0, 2000) &&
+             isValidDifficulty(data.difficulty) &&
+             data.isActive is bool &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidTestTabsConfig(data, configId) {
+      return configId == 'testTabs' &&
+             data.keys().hasAll([
+               'id', 'fullLabel', 'fullEnabled', 'fullOrder',
+               'partLabel', 'partEnabled', 'partOrder',
+               'subjectLabel', 'subjectEnabled', 'subjectOrder',
+               'chapterLabel', 'chapterEnabled', 'chapterOrder',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'fullLabel', 'fullEnabled', 'fullOrder',
+               'partLabel', 'partEnabled', 'partOrder',
+               'subjectLabel', 'subjectEnabled', 'subjectOrder',
+               'chapterLabel', 'chapterEnabled', 'chapterOrder',
+               'updatedAt'
+             ]) &&
+             data.id == 'testTabs' &&
+             isValidStringBounds(data.fullLabel, 2, 40) &&
+             data.fullEnabled is bool &&
+             data.fullOrder is number && data.fullOrder >= 1 && data.fullOrder <= 4 &&
+             isValidStringBounds(data.partLabel, 2, 40) &&
+             data.partEnabled is bool &&
+             data.partOrder is number && data.partOrder >= 1 && data.partOrder <= 4 &&
+             isValidStringBounds(data.subjectLabel, 2, 40) &&
+             data.subjectEnabled is bool &&
+             data.subjectOrder is number && data.subjectOrder >= 1 && data.subjectOrder <= 4 &&
+             isValidStringBounds(data.chapterLabel, 2, 40) &&
+             data.chapterEnabled is bool &&
+             data.chapterOrder is number && data.chapterOrder >= 1 && data.chapterOrder <= 4 &&
+             data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // 1. ADMINS ALLOWLIST (RBAC)
     // =========================================================================
     match /admins/{adminId} {
-      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isAdmin() &&
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isGlobalAdmin());
+      allow list: if isGlobalAdmin();
+      allow create: if isSuperAdmin() &&
                        isValidId(adminId) &&
                        isValidAdminUser(incoming(), adminId) &&
                        incoming().addedBy == request.auth.uid &&
                        incoming().createdAt == request.time;
-      allow update: if isAdmin() &&
+      allow update: if isSuperAdmin() &&
                        isValidId(adminId) &&
                        isValidAdminUser(incoming(), adminId) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'role']);
-      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'email', 'role', 'customRoleId', 'assignedExams', 'title', 'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isSuperAdmin() && isValidId(adminId) && adminId != request.auth.uid;
     }
 
     // =========================================================================
     // 2. USERS & SUBCOLLECTIONS (PII Isolated)
     // =========================================================================
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || canListUsers());
+      allow list: if canListUsers();
       allow create: if isValidId(userId) &&
                        isOwner(userId) &&
                        isValidUser(incoming()) &&
@@ -675,7 +1078,7 @@ service cloud.firestore {
       allow update: if isValidId(userId) &&
                        isValidUser(incoming()) &&
                        incoming().id == existing().id && (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                         (isGlobalAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'phoneNumber', 'username', 'authProvider',
                            'selectedExam', 'classGrade', 'avatarUrl',
                            'streakDays', 'testsAttempted', 'averageScore',
@@ -690,7 +1093,7 @@ service cloud.firestore {
                            'streakFreezes', 'claimedDailyChest', 'updatedAt'
                          ]))
                        );
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) && (isOwner(userId) || isGlobalAdmin());
 
       // Direct Personal Notices (Strictly owner + admin ONLY)
       match /notices/{noticeId} {
@@ -808,46 +1211,47 @@ service cloud.firestore {
     // 3. TESTS & QUESTIONS SUBCOLLECTION
     // =========================================================================
     match /tests/{testId} {
-      allow get: if isValidId(testId) && (existing().isPublished == true || isAdmin());
-      allow list: if existing().isPublished == true || isAdmin();
-      allow create: if isAdmin() &&
-                       isValidId(testId) &&
+      allow get: if isValidId(testId) && (existing().isPublished == true || canAccessExam(existing().examId));
+      allow list: if existing().isPublished == true || canAccessExam(existing().examId);
+      allow create: if isValidId(testId) &&
                        isValidTest(incoming(), testId) &&
+                       canWriteTestExam(incoming().examId) &&
                        incoming().createdBy == request.auth.uid &&
                        incoming().createdAt == request.time &&
                        incoming().updatedAt == request.time;
-      allow update: if isAdmin() &&
-                       isValidId(testId) &&
+      allow update: if isValidId(testId) &&
                        isValidTest(incoming(), testId) &&
+                       canWriteTestExam(existing().examId) &&
+                       canWriteTestExam(incoming().examId) &&
                        incoming().id == existing().id &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt == request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'title', 'examId', 'category', 'courseId', 'subject', 'totalQuestions',
+                         'title', 'examId', 'category', 'courseId', 'subject', 'chapter', 'bannerUrl', 'totalQuestions',
                          'durationMinutes', 'totalMarks', 'positiveMarks', 'negativeMarks',
                          'difficulty', 'isNew', 'isPublished', 'xpReward', 'instructions', 'updatedAt'
                        ]);
-      allow delete: if isAdmin() && isValidId(testId);
+      allow delete: if isValidId(testId) && canDeleteTestExam(existing().examId);
 
       // Master Gate: verify parent test exists & published status for readers
       match /questions/{questionId} {
         allow get: if isValidId(testId) && isValidId(questionId) && (
-          isAdmin() ||
-          get(/databases/$(database)/documents/tests/$(testId)).data.isPublished == true
+          get(/databases/$(database)/documents/tests/$(testId)).data.isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/tests/$(testId)).data.examId)
         );
         allow list: if isValidId(testId) && (
-          isAdmin() ||
-          get(/databases/$(database)/documents/tests/$(testId)).data.isPublished == true
+          get(/databases/$(database)/documents/tests/$(testId)).data.isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/tests/$(testId)).data.examId)
         );
-        allow create: if isAdmin() &&
-                         isValidId(testId) && isValidId(questionId) &&
+        allow create: if isValidId(testId) && isValidId(questionId) &&
                          isValidQuestion(incoming(), testId, questionId) &&
                          incoming().updatedAt == request.time &&
-                         exists(/databases/$(database)/documents/tests/$(testId));
-        allow update: if isAdmin() &&
-                         isValidId(testId) && isValidId(questionId) &&
+                         exists(/databases/$(database)/documents/tests/$(testId)) &&
+                         canWriteTestExam(get(/databases/$(database)/documents/tests/$(testId)).data.examId);
+        allow update: if isValidId(testId) && isValidId(questionId) &&
                          isValidQuestion(incoming(), testId, questionId) &&
+                         canWriteTestExam(get(/databases/$(database)/documents/tests/$(testId)).data.examId) &&
                          incoming().id == existing().id &&
                          incoming().testId == existing().testId &&
                          incoming().updatedAt == request.time &&
@@ -856,7 +1260,8 @@ service cloud.firestore {
                            'correctAnswerText', 'numericalTolerance', 'explanation',
                            'marks', 'negativeMarks', 'subject', 'topic', 'difficulty', 'updatedAt'
                          ]);
-        allow delete: if isAdmin() && isValidId(testId) && isValidId(questionId);
+        allow delete: if isValidId(testId) && isValidId(questionId) &&
+                         canDeleteTestExam(get(/databases/$(database)/documents/tests/$(testId)).data.examId);
       }
     }
 
@@ -864,37 +1269,38 @@ service cloud.firestore {
     // 4. PRACTICE TOPICS
     // =========================================================================
     match /topics/{topicId} {
-      allow get: if isValidId(topicId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
-      allow create: if isAdmin() &&
-                       isValidId(topicId) &&
+      allow get: if isValidId(topicId) && (existing().isActive == true || canAccessExam(existing().examId));
+      allow list: if existing().isActive == true || canAccessExam(existing().examId);
+      allow create: if isValidId(topicId) &&
                        isValidTopic(incoming(), topicId) &&
+                       canWriteTestExam(incoming().examId) &&
                        incoming().updatedAt == request.time;
-      allow update: if isAdmin() &&
-                       isValidId(topicId) &&
+      allow update: if isValidId(topicId) &&
                        isValidTopic(incoming(), topicId) &&
+                       canWriteTestExam(existing().examId) &&
+                       canWriteTestExam(incoming().examId) &&
                        incoming().id == existing().id &&
                        incoming().updatedAt == request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'subject', 'examId', 'questionCount',
                          'masteryPercentage', 'isActive', 'updatedAt'
                        ]);
-      allow delete: if isAdmin() && isValidId(topicId);
+      allow delete: if isValidId(topicId) && canDeleteTestExam(existing().examId);
     }
 
     // =========================================================================
     // 5. EXAM SCHEDULES
     // =========================================================================
     match /examSchedules/{examId} {
-      allow get: if isValidId(examId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
-      allow create: if isAdmin() &&
-                       isValidId(examId) &&
+      allow get: if isValidId(examId) && (existing().isActive == true || canAccessExam(examId));
+      allow list: if existing().isActive == true || canAccessExam(existing().examId);
+      allow create: if isValidId(examId) &&
                        isValidExamSchedule(incoming(), examId) &&
+                       canManageScheduleExam(examId) &&
                        incoming().updatedAt == request.time;
-      allow update: if isAdmin() &&
-                       isValidId(examId) &&
+      allow update: if isValidId(examId) &&
                        isValidExamSchedule(incoming(), examId) &&
+                       canManageScheduleExam(examId) &&
                        incoming().examId == existing().examId &&
                        incoming().updatedAt == request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
@@ -904,24 +1310,31 @@ service cloud.firestore {
                          'secondarySessionName', 'secondaryTargetDate',
                          'isActive', 'updatedAt'
                        ]);
-      allow delete: if isAdmin() && isValidId(examId);
+      allow delete: if isGlobalAdmin() && isValidId(examId);
     }
 
     // =========================================================================
     // 6. ANNOUNCEMENTS
     // =========================================================================
     match /announcements/{announcementId} {
-      allow get: if isValidId(announcementId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
-      allow create: if isAdmin() &&
-                       isValidId(announcementId) &&
+      allow get: if isValidId(announcementId) && (
+        existing().isActive == true ||
+        isGlobalAdmin() ||
+        canManageAnnouncementTarget(existing().targetExam)
+      );
+      allow list: if existing().isActive == true ||
+                     isGlobalAdmin() ||
+                     canManageAnnouncementTarget(existing().targetExam);
+      allow create: if isValidId(announcementId) &&
                        isValidAnnouncement(incoming(), announcementId) &&
+                       canManageAnnouncementTarget(incoming().targetExam) &&
                        incoming().createdBy == request.auth.uid &&
                        incoming().createdAt == request.time &&
                        incoming().updatedAt == request.time;
-      allow update: if isAdmin() &&
-                       isValidId(announcementId) &&
+      allow update: if isValidId(announcementId) &&
                        isValidAnnouncement(incoming(), announcementId) &&
+                       canManageAnnouncementTarget(existing().targetExam) &&
+                       canManageAnnouncementTarget(incoming().targetExam) &&
                        incoming().id == existing().id &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
@@ -929,24 +1342,31 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'title', 'message', 'targetExam', 'priority', 'isActive', 'updatedAt'
                        ]);
-      allow delete: if isAdmin() && isValidId(announcementId);
+      allow delete: if isValidId(announcementId) && canManageAnnouncementTarget(existing().targetExam);
     }
 
     // =========================================================================
-    // 8. COURSES & TEST SERIES (Strictly Admin-Only Writes)
+    // 8. COURSES & TEST SERIES (Role & Exam-Scoped Writes)
     // =========================================================================
     match /courses/{courseId} {
-      allow get: if isValidId(courseId) && (existing().isPublished == true || isAdmin());
-      allow list: if existing().isPublished == true || isAdmin();
-      allow create: if isAdmin() &&
-                       isValidId(courseId) &&
+      allow get: if isValidId(courseId) && (
+        existing().isPublished == true ||
+        canAccessExam(existing().examId) ||
+        isRoleIn(['finance_manager'])
+      );
+      allow list: if existing().isPublished == true ||
+                     canAccessExam(existing().examId) ||
+                     isRoleIn(['finance_manager']);
+      allow create: if isValidId(courseId) &&
                        isValidCourse(incoming(), courseId) &&
+                       canWriteCourseExam(incoming().examId) &&
                        incoming().createdBy == request.auth.uid &&
                        incoming().createdAt == request.time &&
                        incoming().updatedAt == request.time;
-      allow update: if isAdmin() &&
-                       isValidId(courseId) &&
+      allow update: if isValidId(courseId) &&
                        isValidCourse(incoming(), courseId) &&
+                       canWriteCourseExam(existing().examId) &&
+                       canWriteCourseExam(incoming().examId) &&
                        incoming().id == existing().id &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
@@ -954,34 +1374,34 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'title', 'description', 'courseType', 'examId', 'examIds', 'subjects',
                          'price', 'originalPrice', 'isFree', 'durationLabel',
-                         'batchTag', 'teacherSubtitle', 'upiId', 'couponCode',
+                         'batchTag', 'teacherSubtitle', 'bannerUrl', 'upiId', 'couponCode',
                          'couponDiscountPercent', 'enrollmentsEnabled',
                          'highlights', 'isPublished', 'updatedAt'
                        ]);
-      allow delete: if isAdmin() && isValidId(courseId);
+      allow delete: if isValidId(courseId) && canDeleteCourseExam(existing().examId);
 
-      // Private Batch Notices (Readable ONLY by enrolled students or admins)
+      // Private Batch Notices (Readable ONLY by enrolled students or authorized admins)
       match /notices/{noticeId} {
         allow get: if isValidId(courseId) && isValidId(noticeId) && (
-          isAdmin() ||
+          canManageCourseNoticeExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
           (isSignedIn() && existing().isActive == true &&
             get(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)).data.status == 'active')
         );
         allow list: if isValidId(courseId) && (
-          isAdmin() ||
+          canManageCourseNoticeExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
           (isSignedIn() && existing().isActive == true &&
             get(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)).data.status == 'active')
         );
-        allow create: if isAdmin() &&
-                         isValidId(courseId) && isValidId(noticeId) &&
+        allow create: if isValidId(courseId) && isValidId(noticeId) &&
                          isValidBatchNotice(incoming(), courseId, noticeId) &&
                          incoming().createdBy == request.auth.uid &&
                          incoming().createdAt == request.time &&
                          incoming().updatedAt == request.time &&
-                         exists(/databases/$(database)/documents/courses/$(courseId));
-        allow update: if isAdmin() &&
-                         isValidId(courseId) && isValidId(noticeId) &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         canManageCourseNoticeExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow update: if isValidId(courseId) && isValidId(noticeId) &&
                          isValidBatchNotice(incoming(), courseId, noticeId) &&
+                         canManageCourseNoticeExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
                          incoming().id == existing().id &&
                          incoming().courseId == existing().courseId &&
                          incoming().createdBy == existing().createdBy &&
@@ -990,42 +1410,56 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'message', 'priority', 'isActive', 'updatedAt'
                          ]);
-        allow delete: if isAdmin() && isValidId(courseId) && isValidId(noticeId);
+        allow delete: if isValidId(courseId) && isValidId(noticeId) &&
+                         canManageCourseNoticeExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
       }
 
-      // Subject-wise Chapters (Admin-only writes; published readable by students)
+      // Subject-wise Chapters (Role & exam-scoped writes; published readable by students)
       match /chapters/{chapterId} {
-        allow get: if isValidId(courseId) && isValidId(chapterId) && (existing().isPublished == true || isAdmin());
-        allow list: if isValidId(courseId) && (existing().isPublished == true || isAdmin());
-        allow create: if isAdmin() &&
-                         isValidId(courseId) && isValidId(chapterId) &&
+        allow get: if isValidId(courseId) && isValidId(chapterId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow list: if isValidId(courseId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow create: if isValidId(courseId) && isValidId(chapterId) &&
                          isValidCourseChapter(incoming(), courseId, chapterId) &&
                          incoming().updatedAt == request.time &&
-                         exists(/databases/$(database)/documents/courses/$(courseId));
-        allow update: if isAdmin() &&
-                         isValidId(courseId) && isValidId(chapterId) &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow update: if isValidId(courseId) && isValidId(chapterId) &&
                          isValidCourseChapter(incoming(), courseId, chapterId) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
                          incoming().id == existing().id &&
                          incoming().courseId == existing().courseId &&
                          incoming().updatedAt == request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'subject', 'title', 'orderIndex', 'summary', 'isPublished', 'updatedAt'
                          ]);
-        allow delete: if isAdmin() && isValidId(courseId) && isValidId(chapterId);
+        allow delete: if isValidId(courseId) && isValidId(chapterId) &&
+                         canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
       }
 
       // Chapter Items: Lectures, Notes, Resource Files, Practice Questions
       match /items/{itemId} {
-        allow get: if isValidId(courseId) && isValidId(itemId) && (existing().isPublished == true || isAdmin());
-        allow list: if isValidId(courseId) && (existing().isPublished == true || isAdmin());
-        allow create: if isAdmin() &&
-                         isValidId(courseId) && isValidId(itemId) &&
+        allow get: if isValidId(courseId) && isValidId(itemId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow list: if isValidId(courseId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow create: if isValidId(courseId) && isValidId(itemId) &&
                          isValidCourseItem(incoming(), courseId, itemId) &&
                          incoming().updatedAt == request.time &&
-                         exists(/databases/$(database)/documents/courses/$(courseId));
-        allow update: if isAdmin() &&
-                         isValidId(courseId) && isValidId(itemId) &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow update: if isValidId(courseId) && isValidId(itemId) &&
                          isValidCourseItem(incoming(), courseId, itemId) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
                          incoming().id == existing().id &&
                          incoming().courseId == existing().courseId &&
                          incoming().updatedAt == request.time &&
@@ -1036,7 +1470,8 @@ service cloud.firestore {
                          'isLive', 'liveStatus', 'broadcastMode', 'scheduledAt', 'teacherName', 'recordingUrl',
                          'isPublished', 'updatedAt'
                        ]);
-        allow delete: if isAdmin() && isValidId(courseId) && isValidId(itemId);
+        allow delete: if isValidId(courseId) && isValidId(itemId) &&
+                         canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
 
         // Real-time live class chat / student doubts (no PII stored)
         match /liveMessages/{messageId} {
@@ -1188,22 +1623,99 @@ service cloud.firestore {
           }
         }
       }
+
+      // Batch-specific XP Hub 30-student cohort config
+      match /xpConfig/{docId} {
+        allow get: if isValidId(courseId) && isValidId(docId);
+        allow list: if isValidId(courseId);
+        allow create, update: if isValidId(courseId) && docId == 'settings' &&
+                                 isValidBatchXpConfig(incoming(), courseId) &&
+                                 incoming().updatedAt == request.time &&
+                                 exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                                 canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow delete: if isValidId(courseId) && isValidId(docId) &&
+                         canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+      }
+
+      // Batch-specific XP Hub level ladder
+      match /xpLevels/{levelId} {
+        allow get: if isValidId(courseId) && isValidId(levelId) && (
+          existing().isActive == true ||
+          canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow list: if isValidId(courseId) && (
+          existing().isActive == true ||
+          canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow create: if isValidId(courseId) && isValidId(levelId) &&
+                         isValidXpLevel(incoming(), levelId) &&
+                         incoming().updatedAt == request.time &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow update: if isValidId(courseId) && isValidId(levelId) &&
+                         isValidXpLevel(incoming(), levelId) &&
+                         incoming().id == existing().id &&
+                         incoming().updatedAt == request.time &&
+                         canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'level', 'title', 'minXp', 'maxXp', 'maintainXp', 'examId',
+                           'badge', 'isActive', 'updatedAt'
+                         ]);
+        allow delete: if isValidId(courseId) && isValidId(levelId) &&
+                         canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+      }
+
+      // Batch-specific XP cohort members (NO PII; level/group promotions strictly admin-controlled)
+      match /xpMembers/{memberId} {
+        allow get: if isValidId(courseId) && isValidId(memberId) && (
+          isSignedIn() ||
+          canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow list: if isValidId(courseId) && (
+          isSignedIn() ||
+          canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow create: if isValidId(courseId) && isValidId(memberId) &&
+                         isValidBatchXpMember(incoming(), courseId, memberId) &&
+                         incoming().updatedAt == request.time &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) && (
+                           canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
+                           (isOwner(memberId) && incoming().level == 1 &&
+                             get(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)).data.status == 'active')
+                         );
+        allow update: if isValidId(courseId) && isValidId(memberId) &&
+                         isValidBatchXpMember(incoming(), courseId, memberId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().courseId == existing().courseId &&
+                         incoming().updatedAt == request.time && (
+                           (canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'displayName', 'avatarUrl', 'xp', 'level', 'groupNumber', 'lastOutcome', 'lastRank', 'updatedAt'
+                             ])) ||
+                           (isOwner(memberId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'displayName', 'avatarUrl', 'xp', 'updatedAt'
+                             ]))
+                         );
+        allow delete: if isValidId(courseId) && isValidId(memberId) &&
+                         canManageBatchXpExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+      }
     }
 
     // =========================================================================
     // 9. ENROLLMENT ORDERS (Revenue & Access Ledger)
     // =========================================================================
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow get: if isValidId(orderId) && (canListOrders() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if canListOrders() || (isSignedIn() && existing().userId == request.auth.uid);
       allow create: if isSignedIn() &&
                        isValidId(orderId) &&
                        isValidOrder(incoming(), orderId) &&
                        incoming().createdAt == request.time && (
-                         isAdmin() ||
+                         canManageOrders() ||
                          (incoming().userId == request.auth.uid && incoming().status in ['active', 'pending'])
                        );
-      allow update: if isAdmin() &&
+      allow update: if canManageOrders() &&
                        isValidId(orderId) &&
                        isValidOrder(incoming(), orderId) &&
                        incoming().id == existing().id &&
@@ -1213,21 +1725,174 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'status', 'pricePaid', 'paymentMethod', 'paymentId', 'gatewayOrderId', 'utrNumber'
                        ]);
-      allow delete: if isAdmin() && isValidId(orderId);
+      allow delete: if isGlobalAdmin() && isValidId(orderId);
     }
 
     // =========================================================================
     // 7. AUDIT LOGS (Immutable Admin Trail)
     // =========================================================================
     match /auditLogs/{logId} {
-      allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(logId) && isGlobalAdmin();
+      allow list: if isGlobalAdmin();
       allow create: if isAdmin() &&
                        isValidId(logId) &&
                        isValidAuditLog(incoming(), logId) &&
                        incoming().actorUid == request.auth.uid &&
                        incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 10. XP HUB LEVELS (Global & Exam-Specific with Maintenance XP)
+    // =========================================================================
+    match /xpLevels/{levelId} {
+      allow get: if isValidId(levelId) && (existing().isActive == true || canManageXpDoc(existing()));
+      allow list: if existing().isActive == true || isGlobalAdmin() || isRoleIn(['community_manager']) ||
+                     (hasActiveAdminDoc() && adminDoc().role == 'exam_admin' && hasRequiredExamScope(existing().examId));
+      allow create: if isValidId(levelId) &&
+                       isValidXpLevel(incoming(), levelId) &&
+                       canManageXpDoc(incoming()) &&
+                       incoming().updatedAt == request.time;
+      allow update: if isValidId(levelId) &&
+                       isValidXpLevel(incoming(), levelId) &&
+                       canManageXpDoc(existing()) &&
+                       canManageXpDoc(incoming()) &&
+                       incoming().id == existing().id &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'level', 'title', 'minXp', 'maxXp', 'maintainXp', 'examId',
+                         'badge', 'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(levelId) && canManageXpDoc(existing());
+    }
+
+    // =========================================================================
+    // 11. PUBLIC EXAM LEADERBOARDS (PII-Free: Display Name, Exam, XP & Level)
+    // =========================================================================
+    match /leaderboards/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(userId) &&
+                       isValidLeaderboardEntry(incoming(), userId) &&
+                       incoming().updatedAt == request.time &&
+                       (isOwner(userId) || isGlobalAdmin() || isRoleIn(['community_manager']));
+      allow update: if isValidId(userId) &&
+                       isValidLeaderboardEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().updatedAt == request.time && (
+                         (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'avatarUrl', 'examId', 'xp', 'level', 'rankTitle', 'updatedAt'
+                         ])) ||
+                         ((isGlobalAdmin() || isRoleIn(['community_manager']) ||
+                           (hasActiveAdminDoc() && adminDoc().role == 'exam_admin' && hasRequiredExamScope(existing().examId))) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'avatarUrl', 'examId', 'xp', 'level', 'rankTitle', 'updatedAt'
+                           ]))
+                       );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isGlobalAdmin());
+    }
+
+    // =========================================================================
+    // 12. OWNER-CREATED CUSTOM RBAC ROLES
+    // =========================================================================
+    match /customRoles/{roleId} {
+      allow get: if isValidId(roleId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isSuperAdmin() &&
+                       isValidId(roleId) &&
+                       isValidCustomRole(incoming(), roleId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() &&
+                       isValidId(roleId) &&
+                       isValidCustomRole(incoming(), roleId) &&
+                       incoming().id == existing().id &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'shortLabel', 'description', 'accent', 'allowedTabs',
+                         'requiresExamScope', 'canEditContent', 'canDeleteContent',
+                         'canManageOrders', 'canManageStudents', 'canManageXpLevels',
+                         'canManageSchedules', 'canManageAnnouncements', 'canHostLive',
+                         'isReadOnly', 'updatedAt'
+                       ]);
+      allow delete: if isSuperAdmin() && isValidId(roleId);
+    }
+
+    // =========================================================================
+    // 13. ADMIN-MANAGED TEST SUBJECTS
+    // =========================================================================
+    match /testSubjects/{subjectId} {
+      allow get: if isValidId(subjectId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isValidId(subjectId) &&
+                       canManageTestSubjects() &&
+                       isValidTestSubject(incoming(), subjectId) &&
+                       incoming().updatedAt == request.time;
+      allow update: if isValidId(subjectId) &&
+                       canManageTestSubjects() &&
+                       isValidTestSubject(incoming(), subjectId) &&
+                       incoming().id == existing().id &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'slug', 'examId', 'icon', 'order', 'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(subjectId) && canManageTestSubjects();
+    }
+
+    // =========================================================================
+    // 14. PREVIOUS YEAR QUESTIONS (PYQ BANK)
+    // =========================================================================
+    match /pyqs/{pyqId} {
+      allow get: if isValidId(pyqId) && (existing().isActive == true || canAccessExam(existing().examId));
+      allow list: if existing().isActive == true || canAccessExam(existing().examId);
+      allow create: if isValidId(pyqId) &&
+                       isValidPyqQuestion(incoming(), pyqId) &&
+                       canWriteTestExam(incoming().examId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
+      allow update: if isValidId(pyqId) &&
+                       isValidPyqQuestion(incoming(), pyqId) &&
+                       canWriteTestExam(existing().examId) &&
+                       canWriteTestExam(incoming().examId) &&
+                       incoming().id == existing().id &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'examId', 'subject', 'chapter', 'year', 'shift',
+                         'questionText', 'questionType', 'options', 'correctAnswerText',
+                         'explanation', 'difficulty', 'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(pyqId) && canDeleteTestExam(existing().examId);
+    }
+
+    // =========================================================================
+    // 15. APP CONFIG (TEST SECTION TABS)
+    // =========================================================================
+    match /appConfig/{configId} {
+      allow get: if configId == 'testTabs' || isAdmin();
+      allow list: if false;
+      allow create: if configId == 'testTabs' &&
+                       canManageTestSubjects() &&
+                       isValidTestTabsConfig(incoming(), configId) &&
+                       incoming().updatedAt == request.time;
+      allow update: if configId == 'testTabs' &&
+                       canManageTestSubjects() &&
+                       isValidTestTabsConfig(incoming(), configId) &&
+                       incoming().id == existing().id &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullLabel', 'fullEnabled', 'fullOrder',
+                         'partLabel', 'partEnabled', 'partOrder',
+                         'subjectLabel', 'subjectEnabled', 'subjectOrder',
+                         'chapterLabel', 'chapterEnabled', 'chapterOrder',
+                         'updatedAt'
+                       ]);
+      allow delete: if configId == 'testTabs' && isSuperAdmin();
     }
   }
 }

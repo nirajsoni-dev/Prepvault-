@@ -22,13 +22,18 @@ import {
   AdminUser,
   Announcement,
   AuditLog,
+  BatchCohortGroup,
   BatchNotice,
+  BatchXpConfig,
+  BatchXpMember,
   CourseChapter,
   CourseEnrollment,
   CourseItem,
+  CustomRoleDefinition,
   EnrollmentOrder,
   StudentNotice,
   ExamType,
+  LeaderboardEntry,
   LiveLectureMessage,
   LiveLecturePoll,
   LiveLecturePollOption,
@@ -37,15 +42,28 @@ import {
   ManagedCourse,
   ManagedExamSchedule,
   ManagedQuestion,
+  ManagedSubject,
   ManagedTest,
   ManagedTopic,
+  PyqQuestion,
+  RoleAccent,
   SubjectType,
   TestResult,
+  TestTabsConfig,
   User,
+  XpLevel,
 } from '../types';
-import { SAMPLE_TESTS, TOPICS_DATA } from '../data/mockData';
+import { SAMPLE_TESTS, TOPICS_DATA, XP_LEVEL_TIERS } from '../data/mockData';
 import { EXAM_SCHEDULES } from '../data/examSchedules';
 import { toCourseSubjectId } from '../utils/courseMeta';
+import { sanitizeBannerValue } from '../utils/banners';
+import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
+import {
+  DEFAULT_BATCH_XP_CONFIG,
+  getEffectiveExamLevels,
+  resolveLevelWithMaintenance,
+  sortXpLevels,
+} from '../utils/xpHub';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'nirajsoni9336ns@gmail.com';
 
@@ -88,26 +106,89 @@ export function isCurrentUserBootstrappedAdmin(): boolean {
 }
 
 /**
- * Checks whether the currently signed-in Firebase Auth user is an authorized admin.
+ * Checks whether the currently signed-in Firebase Auth user is an authorized active admin,
+ * returning their RBAC role and exam scope.
  */
-export async function checkIsAdmin(uid: string): Promise<{ isAdmin: boolean; role: AdminRole | null }> {
+export async function checkIsAdmin(uid: string): Promise<{
+  isAdmin: boolean;
+  role: AdminRole | null;
+  customRoleId?: string;
+  customRole?: CustomRoleDefinition | null;
+  assignedExams: ExamType[];
+  title?: string;
+  isActive: boolean;
+}> {
   if (isCurrentUserBootstrappedAdmin()) {
-    return { isAdmin: true, role: 'super_admin' };
+    return {
+      isAdmin: true,
+      role: 'super_admin',
+      assignedExams: [],
+      title: 'Platform Owner',
+      isActive: true,
+    };
   }
   const user = auth.currentUser;
   if (!user || !user.emailVerified || !uid || !ID_PATTERN.test(uid)) {
-    return { isAdmin: false, role: null };
+    return { isAdmin: false, role: null, assignedExams: [], isActive: false };
   }
   try {
     const snap = await getDoc(doc(db, 'admins', uid));
     if (snap.exists()) {
       const data = snap.data() as AdminUser;
-      return { isAdmin: true, role: data.role || 'admin' };
+      const isActive = data.isActive !== false;
+      const assignedExams = Array.isArray(data.assignedExams) ? data.assignedExams : [];
+      const role = data.role || 'admin';
+      const customRoleId = typeof data.customRoleId === 'string' ? data.customRoleId.trim() : '';
+
+      if (!isActive) {
+        return { isAdmin: false, role: null, assignedExams: [], isActive: false };
+      }
+
+      if (role === 'custom') {
+        if (!customRoleId || !ID_PATTERN.test(customRoleId)) {
+          return { isAdmin: false, role: null, assignedExams: [], isActive: false };
+        }
+        const roleSnap = await getDoc(doc(db, 'customRoles', customRoleId));
+        if (!roleSnap.exists()) {
+          return { isAdmin: false, role: null, assignedExams: [], isActive: false };
+        }
+        const rData = roleSnap.data();
+        const customRole: CustomRoleDefinition = {
+          ...(rData as Omit<CustomRoleDefinition, 'createdAt' | 'updatedAt'>),
+          createdAt: formatTimestamp(rData.createdAt),
+          updatedAt: formatTimestamp(rData.updatedAt),
+        };
+        if (customRole.requiresExamScope && assignedExams.length === 0) {
+          return { isAdmin: false, role: null, assignedExams: [], isActive: false };
+        }
+        return {
+          isAdmin: true,
+          role: 'custom',
+          customRoleId,
+          customRole,
+          assignedExams,
+          title: data.title || customRole.name,
+          isActive: true,
+        };
+      }
+
+      const missingRequiredScope =
+        (role === 'exam_admin' || role === 'exam_editor') && assignedExams.length === 0;
+      if (missingRequiredScope) {
+        return { isAdmin: false, role: null, assignedExams: [], isActive: false };
+      }
+      return {
+        isAdmin: true,
+        role,
+        assignedExams,
+        title: data.title || '',
+        isActive: true,
+      };
     }
-    return { isAdmin: false, role: null };
+    return { isAdmin: false, role: null, assignedExams: [], isActive: false };
   } catch (error) {
     console.debug('Admin check returned false:', error);
-    return { isAdmin: false, role: null };
+    return { isAdmin: false, role: null, assignedExams: [], isActive: false };
   }
 }
 
@@ -226,10 +307,15 @@ export async function fetchPublishedTests(maxRows = 50): Promise<ManagedTest[]> 
   }
 }
 
-export async function adminFetchAllTests(maxRows = 100): Promise<ManagedTest[]> {
+export async function adminFetchAllTests(
+  maxRows = 100,
+  examScope?: ExamType[]
+): Promise<ManagedTest[]> {
   const path = 'tests';
   try {
-    const q = query(collection(db, 'tests'), limit(maxRows));
+    const q = examScope && examScope.length > 0
+      ? query(collection(db, 'tests'), where('examId', 'in', examScope.slice(0, 7)), limit(maxRows))
+      : query(collection(db, 'tests'), limit(maxRows));
     const snap = await getDocs(q);
     return snap.docs.map(d => {
       const data = d.data();
@@ -277,7 +363,13 @@ export async function adminCreateTest(
       updatedAt: serverTimestamp(),
     };
     if (input.subject) {
-      payload.subject = input.subject.slice(0, 40);
+      payload.subject = input.subject.trim().slice(0, 60);
+    }
+    if (input.chapter !== undefined) {
+      payload.chapter = input.chapter.trim().slice(0, 120);
+    }
+    if (input.bannerUrl !== undefined) {
+      payload.bannerUrl = sanitizeBannerValue(input.bannerUrl);
     }
     if (input.courseId) {
       payload.courseId = input.courseId.trim().slice(0, 128);
@@ -306,7 +398,9 @@ export async function adminUpdateTest(
     if (updates.title !== undefined) payload.title = updates.title.trim().slice(0, 160);
     if (updates.examId !== undefined) payload.examId = updates.examId;
     if (updates.category !== undefined) payload.category = updates.category;
-    if (updates.subject !== undefined) payload.subject = updates.subject.slice(0, 40);
+    if (updates.subject !== undefined) payload.subject = updates.subject.trim().slice(0, 60);
+    if (updates.chapter !== undefined) payload.chapter = updates.chapter.trim().slice(0, 120);
+    if (updates.bannerUrl !== undefined) payload.bannerUrl = sanitizeBannerValue(updates.bannerUrl);
     if (updates.courseId !== undefined) payload.courseId = updates.courseId.trim().slice(0, 128);
     if (updates.totalQuestions !== undefined) payload.totalQuestions = Math.max(0, Math.min(300, Number(updates.totalQuestions) || 0));
     if (updates.durationMinutes !== undefined) payload.durationMinutes = Math.max(1, Math.min(360, Number(updates.durationMinutes) || 45));
@@ -512,10 +606,15 @@ export async function fetchPublishedCourses(maxRows = 50): Promise<ManagedCourse
   }
 }
 
-export async function adminFetchAllCourses(maxRows = 100): Promise<ManagedCourse[]> {
+export async function adminFetchAllCourses(
+  maxRows = 100,
+  examScope?: ExamType[]
+): Promise<ManagedCourse[]> {
   const path = 'courses';
   try {
-    const q = query(collection(db, 'courses'), limit(maxRows));
+    const q = examScope && examScope.length > 0
+      ? query(collection(db, 'courses'), where('examId', 'in', examScope.slice(0, 7)), limit(maxRows))
+      : query(collection(db, 'courses'), limit(maxRows));
     const snap = await getDocs(q);
     return snap.docs.map(d => {
       const data = d.data();
@@ -579,6 +678,7 @@ export async function adminSaveCourse(
       durationLabel: (input.durationLabel || '').trim().slice(0, 60),
       batchTag,
       teacherSubtitle,
+      bannerUrl: sanitizeBannerValue(input.bannerUrl),
       upiId,
       couponCode,
       couponDiscountPercent,
@@ -1502,10 +1602,15 @@ export async function fetchActiveTopics(maxRows = 100): Promise<ManagedTopic[]> 
   }
 }
 
-export async function adminFetchAllTopics(maxRows = 150): Promise<ManagedTopic[]> {
+export async function adminFetchAllTopics(
+  maxRows = 150,
+  examScope?: ExamType[]
+): Promise<ManagedTopic[]> {
   const path = 'topics';
   try {
-    const q = query(collection(db, 'topics'), limit(maxRows));
+    const q = examScope && examScope.length > 0
+      ? query(collection(db, 'topics'), where('examId', 'in', examScope.slice(0, 7)), limit(maxRows))
+      : query(collection(db, 'topics'), limit(maxRows));
     const snap = await getDocs(q);
     return snap.docs.map(d => {
       const data = d.data();
@@ -1581,10 +1686,14 @@ export async function fetchActiveExamSchedules(): Promise<ManagedExamSchedule[]>
   }
 }
 
-export async function adminFetchExamSchedules(): Promise<ManagedExamSchedule[]> {
+export async function adminFetchExamSchedules(
+  examScope?: ExamType[]
+): Promise<ManagedExamSchedule[]> {
   const path = 'examSchedules';
   try {
-    const q = query(collection(db, 'examSchedules'), limit(20));
+    const q = examScope && examScope.length > 0
+      ? query(collection(db, 'examSchedules'), where('examId', 'in', examScope.slice(0, 7)), limit(20))
+      : query(collection(db, 'examSchedules'), limit(20));
     const snap = await getDocs(q);
     return snap.docs.map(d => {
       const data = d.data();
@@ -1651,10 +1760,15 @@ export async function fetchActiveAnnouncements(maxRows = 10): Promise<Announceme
   }
 }
 
-export async function adminFetchAnnouncements(maxRows = 50): Promise<Announcement[]> {
+export async function adminFetchAnnouncements(
+  maxRows = 50,
+  examScope?: ExamType[]
+): Promise<Announcement[]> {
   const path = 'announcements';
   try {
-    const q = query(collection(db, 'announcements'), limit(maxRows));
+    const q = examScope && examScope.length > 0
+      ? query(collection(db, 'announcements'), where('targetExam', 'in', examScope.slice(0, 7)), limit(maxRows))
+      : query(collection(db, 'announcements'), limit(maxRows));
     const snap = await getDocs(q);
     return snap.docs.map(d => {
       const data = d.data();
@@ -1898,13 +2012,18 @@ export async function adminDeleteStudentNotice(userId: string, noticeId: string,
 export async function adminFetchAdmins(): Promise<AdminUser[]> {
   const path = 'admins';
   try {
-    const q = query(collection(db, 'admins'), limit(50));
+    const q = query(collection(db, 'admins'), limit(100));
     const snap = await getDocs(q);
     return snap.docs.map(d => {
       const data = d.data();
       return {
-        ...(data as Omit<AdminUser, 'createdAt'>),
+        ...(data as Omit<AdminUser, 'createdAt' | 'updatedAt'>),
+        customRoleId: typeof data.customRoleId === 'string' ? data.customRoleId : '',
+        assignedExams: Array.isArray(data.assignedExams) ? data.assignedExams : [],
+        title: typeof data.title === 'string' ? data.title : '',
+        isActive: data.isActive !== false,
         createdAt: formatTimestamp(data.createdAt),
+        updatedAt: formatTimestamp(data.updatedAt),
       };
     });
   } catch (error) {
@@ -1918,12 +2037,29 @@ export async function adminGrantAdmin(input: {
   email: string;
   name: string;
   role: AdminRole;
+  customRoleId?: string;
+  requiresExamScope?: boolean;
+  assignedExams?: ExamType[];
+  title?: string;
+  isActive?: boolean;
 }): Promise<void> {
   const actorUid = auth.currentUser?.uid;
-  if (!actorUid) throw new Error('Must be signed in as admin.');
+  if (!actorUid) throw new Error('Must be signed in as super admin.');
   const safeUid = input.uid.trim();
   if (!ID_PATTERN.test(safeUid)) {
     throw new Error('Admin UID can only contain letters, numbers, hyphens, and underscores.');
+  }
+  const safeExams = Array.from(new Set((input.assignedExams || []).slice(0, 7)));
+  const needsScope =
+    input.role === 'exam_admin' ||
+    input.role === 'exam_editor' ||
+    (input.role === 'custom' && input.requiresExamScope === true);
+  if (needsScope && safeExams.length === 0) {
+    throw new Error('Please assign at least one exam for this exam-scoped role.');
+  }
+  const safeCustomRoleId = input.role === 'custom' ? (input.customRoleId || '').trim() : '';
+  if (input.role === 'custom' && (!safeCustomRoleId || !ID_PATTERN.test(safeCustomRoleId))) {
+    throw new Error('Please select a valid custom role.');
   }
   const path = `admins/${safeUid}`;
   try {
@@ -1932,12 +2068,71 @@ export async function adminGrantAdmin(input: {
       email: input.email.trim().slice(0, 150),
       name: input.name.trim().slice(0, 100),
       role: input.role,
+      customRoleId: safeCustomRoleId,
+      assignedExams: safeExams,
+      title: (input.title || '').trim().slice(0, 80),
+      isActive: input.isActive !== false,
       addedBy: actorUid.slice(0, 128),
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
-    await writeAuditLog('grant_admin', 'admin', safeUid, `Granted ${input.role} role to ${input.email}`);
+    const roleLabel = input.role === 'custom' ? `custom:${safeCustomRoleId}` : input.role;
+    const scopeSummary = safeExams.length > 0 ? ` [${safeExams.join(', ')}]` : ' [All Exams]';
+    await writeAuditLog('grant_admin', 'admin', safeUid, `Granted ${roleLabel}${scopeSummary} to ${input.email}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function adminUpdateAdmin(input: {
+  uid: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  customRoleId?: string;
+  requiresExamScope?: boolean;
+  assignedExams?: ExamType[];
+  title?: string;
+  isActive?: boolean;
+}): Promise<void> {
+  const safeUid = input.uid.trim();
+  if (!ID_PATTERN.test(safeUid)) {
+    throw new Error('Invalid Admin UID.');
+  }
+  const safeExams = Array.from(new Set((input.assignedExams || []).slice(0, 7)));
+  const needsScope =
+    input.role === 'exam_admin' ||
+    input.role === 'exam_editor' ||
+    (input.role === 'custom' && input.requiresExamScope === true);
+  if (needsScope && safeExams.length === 0) {
+    throw new Error('Please assign at least one exam for this exam-scoped role.');
+  }
+  const safeCustomRoleId = input.role === 'custom' ? (input.customRoleId || '').trim() : '';
+  if (input.role === 'custom' && (!safeCustomRoleId || !ID_PATTERN.test(safeCustomRoleId))) {
+    throw new Error('Please select a valid custom role.');
+  }
+  const path = `admins/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'admins', safeUid), {
+      email: input.email.trim().slice(0, 150),
+      name: input.name.trim().slice(0, 100),
+      role: input.role,
+      customRoleId: safeCustomRoleId,
+      assignedExams: safeExams,
+      title: (input.title || '').trim().slice(0, 80),
+      isActive: input.isActive !== false,
+      updatedAt: serverTimestamp(),
+    });
+    const roleLabel = input.role === 'custom' ? `custom:${safeCustomRoleId}` : input.role;
+    const scopeSummary = safeExams.length > 0 ? ` [${safeExams.join(', ')}]` : ' [All Exams]';
+    await writeAuditLog(
+      'update_admin',
+      'admin',
+      safeUid,
+      `Updated ${input.email} to ${roleLabel}${scopeSummary} (${input.isActive !== false ? 'active' : 'suspended'})`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -2072,3 +2267,1291 @@ export async function adminSeedExamSchedules(): Promise<number> {
     throw error;
   }
 }
+
+// ============================================================================
+// XP HUB LEVELS MANAGEMENT (Global + Exam-Specific with Maintenance XP)
+// ============================================================================
+
+function mapXpLevelDoc(id: string, data: Record<string, unknown>): XpLevel {
+  const rawExam = typeof data.examId === 'string' ? data.examId : 'global';
+  const validExam =
+    rawExam === 'global' ||
+    rawExam === 'jee-main' ||
+    rawExam === 'jee-advanced' ||
+    rawExam === 'neet' ||
+    rawExam === 'cuet' ||
+    rawExam === 'ssc' ||
+    rawExam === 'banking' ||
+    rawExam === 'other'
+      ? (rawExam as ExamType | 'global')
+      : 'global';
+
+  return {
+    id,
+    level: Number(data.level || 1),
+    title: String(data.title || 'Aspirant'),
+    minXp: Number(data.minXp || 0),
+    maxXp: Number(data.maxXp || 100),
+    maintainXp: Number(data.maintainXp ?? 0),
+    examId: validExam,
+    badge: String(data.badge || '⚡'),
+    isActive: Boolean(data.isActive),
+    updatedAt: formatTimestamp(data.updatedAt),
+  };
+}
+
+export async function fetchActiveXpLevels(maxRows = 150): Promise<XpLevel[]> {
+  try {
+    const q = query(collection(db, 'xpLevels'), where('isActive', '==', true), limit(maxRows));
+    const snap = await getDocs(q);
+    const items = snap.docs.map(d => mapXpLevelDoc(d.id, d.data() as Record<string, unknown>));
+    return sortXpLevels(items);
+  } catch (error) {
+    console.debug('fetchActiveXpLevels fallback:', error);
+    return [];
+  }
+}
+
+export async function adminFetchAllXpLevels(
+  maxRows = 150,
+  examScope?: ExamType[]
+): Promise<XpLevel[]> {
+  const path = 'xpLevels';
+  try {
+    const q =
+      examScope && examScope.length > 0
+        ? query(
+            collection(db, 'xpLevels'),
+            where('examId', 'in', examScope.slice(0, 7)),
+            limit(maxRows)
+          )
+        : query(collection(db, 'xpLevels'), limit(maxRows));
+    const snap = await getDocs(q);
+    const items = snap.docs.map(d => mapXpLevelDoc(d.id, d.data() as Record<string, unknown>));
+    return sortXpLevels(items);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function adminSaveXpLevel(
+  input: Omit<XpLevel, 'id' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const levelId = existingId ? sanitizeId(existingId, 'lvl') : generateSafeId('lvl');
+  const path = `xpLevels/${levelId}`;
+  const safeLevel = Math.max(1, Math.min(500, Math.round(Number(input.level) || 1)));
+  const safeTitle = input.title.trim().slice(0, 80);
+  const safeMinXp = Math.max(0, Math.min(10000000, Math.round(Number(input.minXp) || 0)));
+  const safeMaxXp = Math.max(
+    safeMinXp + 1,
+    Math.min(10000000, Math.round(Number(input.maxXp) || safeMinXp + 500))
+  );
+  const safeMaintainXp = Math.max(0, Math.min(10000000, Math.round(Number(input.maintainXp ?? 0))));
+  const safeExamId: ExamType | 'global' = input.examId || 'global';
+  const safeBadge = (input.badge.trim() || '⚡').slice(0, 16);
+
+  if (safeTitle.length < 2) {
+    throw new Error('Level title must be at least 2 characters.');
+  }
+
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'xpLevels', levelId), {
+        level: safeLevel,
+        title: safeTitle,
+        minXp: safeMinXp,
+        maxXp: safeMaxXp,
+        maintainXp: safeMaintainXp,
+        examId: safeExamId,
+        badge: safeBadge,
+        isActive: Boolean(input.isActive),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog(
+        'update_xp_level',
+        'xpLevel',
+        levelId,
+        `Updated ${safeExamId} Lvl ${safeLevel}: ${safeTitle} (maintain ${safeMaintainXp} XP)`
+      );
+    } else {
+      await setDoc(doc(db, 'xpLevels', levelId), {
+        id: levelId,
+        level: safeLevel,
+        title: safeTitle,
+        minXp: safeMinXp,
+        maxXp: safeMaxXp,
+        maintainXp: safeMaintainXp,
+        examId: safeExamId,
+        badge: safeBadge,
+        isActive: Boolean(input.isActive),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog(
+        'create_xp_level',
+        'xpLevel',
+        levelId,
+        `Added ${safeExamId} Lvl ${safeLevel}: ${safeTitle} (maintain ${safeMaintainXp} XP)`
+      );
+    }
+    return levelId;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteXpLevel(levelId: string, label: string): Promise<void> {
+  const path = `xpLevels/${levelId}`;
+  try {
+    await deleteDoc(doc(db, 'xpLevels', levelId));
+    await writeAuditLog('delete_xp_level', 'xpLevel', levelId, `Deleted XP level: ${label}`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export async function adminSeedStarterXpLevels(
+  examId: ExamType | 'global' = 'global'
+): Promise<number> {
+  const batch = writeBatch(db);
+  XP_LEVEL_TIERS.forEach((t, idx) => {
+    const safeId = examId === 'global' ? `lvl-${t.level}` : `lvl-${examId}-${t.level}`;
+    const ref = doc(db, 'xpLevels', safeId);
+    batch.set(ref, {
+      id: safeId,
+      level: t.level,
+      title: t.title.slice(0, 80),
+      minXp: t.minXp,
+      maxXp: t.maxXp,
+      maintainXp: idx === 0 ? 0 : Math.round(t.minXp * 0.8),
+      examId,
+      badge: t.badge.slice(0, 16),
+      isActive: true,
+      updatedAt: serverTimestamp(),
+    });
+  });
+  try {
+    await batch.commit();
+    await writeAuditLog(
+      'seed_xp_levels',
+      'xpLevel',
+      examId,
+      `Loaded ${XP_LEVEL_TIERS.length} starter XP levels for ${examId}`
+    );
+    return XP_LEVEL_TIERS.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'xpLevels');
+    throw error;
+  }
+}
+
+// ============================================================================
+// EXAM LEADERBOARDS (PII-Free Public Ranking by Exam)
+// ============================================================================
+
+function mapLeaderboardDoc(id: string, data: Record<string, unknown>): LeaderboardEntry {
+  return {
+    userId: String(data.userId || id),
+    displayName: String(data.displayName || 'Student'),
+    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : '',
+    examId: (data.examId as ExamType) || 'jee-main',
+    xp: Math.max(0, Number(data.xp || 0)),
+    level: Math.max(1, Number(data.level || 1)),
+    rankTitle: String(data.rankTitle || 'Aspirant'),
+    updatedAt: formatTimestamp(data.updatedAt),
+  };
+}
+
+export async function syncUserLeaderboardEntry(
+  user: User,
+  level: number,
+  rankTitle: string,
+  onlyUpdateIdentityIfExists = false
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== user.id) return;
+  const safeUid = sanitizeId(user.id, 'u');
+  const ref = doc(db, 'leaderboards', safeUid);
+  try {
+    const safeName = (user.name || 'Student').trim().slice(0, 80) || 'Student';
+    const safeAvatar = (user.avatarUrl || '').trim().slice(0, 500);
+    const safeXp = Math.max(0, Math.min(10000000, Math.round(Number(user.xp || 0))));
+    const safeLevel = Math.max(1, Math.min(500, Math.round(Number(level || user.level || 1))));
+    const safeTitle = (rankTitle || user.rankTitle || 'Aspirant').trim().slice(0, 80) || 'Aspirant';
+
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        userId: user.id,
+        displayName: safeName,
+        avatarUrl: safeAvatar,
+        examId: user.selectedExam || 'jee-main',
+        xp: safeXp,
+        level: safeLevel,
+        rankTitle: safeTitle,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (onlyUpdateIdentityIfExists) {
+      await updateDoc(ref, {
+        displayName: safeName,
+        avatarUrl: safeAvatar,
+        examId: user.selectedExam || 'jee-main',
+        xp: safeXp,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        displayName: safeName,
+        avatarUrl: safeAvatar,
+        examId: user.selectedExam || 'jee-main',
+        xp: safeXp,
+        level: safeLevel,
+        rankTitle: safeTitle,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    console.debug('syncUserLeaderboardEntry skipped:', error);
+  }
+}
+
+export async function fetchExamLeaderboard(
+  examId: ExamType,
+  maxRows = 100
+): Promise<LeaderboardEntry[]> {
+  try {
+    const q = query(
+      collection(db, 'leaderboards'),
+      where('examId', '==', examId),
+      limit(maxRows)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => mapLeaderboardDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.xp - a.xp || b.level - a.level || a.displayName.localeCompare(b.displayName));
+  } catch (error) {
+    console.debug('fetchExamLeaderboard error:', error);
+    return [];
+  }
+}
+
+export async function adminUpdateLeaderboardEntry(entry: {
+  userId: string;
+  displayName: string;
+  avatarUrl?: string;
+  examId: ExamType;
+  xp: number;
+  level: number;
+  rankTitle: string;
+  syncToUserDoc?: boolean;
+}): Promise<void> {
+  const safeUid = sanitizeId(entry.userId, 'u');
+  const path = `leaderboards/${safeUid}`;
+  const safeXp = Math.max(0, Math.min(10000000, Math.round(Number(entry.xp || 0))));
+  const safeLevel = Math.max(1, Math.min(500, Math.round(Number(entry.level || 1))));
+  const safeTitle = (entry.rankTitle.trim() || 'Aspirant').slice(0, 80);
+  const safeName = (entry.displayName.trim() || 'Student').slice(0, 80);
+
+  try {
+    const ref = doc(db, 'leaderboards', safeUid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        displayName: safeName,
+        avatarUrl: (entry.avatarUrl || '').trim().slice(0, 500),
+        examId: entry.examId,
+        xp: safeXp,
+        level: safeLevel,
+        rankTitle: safeTitle,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: entry.userId,
+        displayName: safeName,
+        avatarUrl: (entry.avatarUrl || '').trim().slice(0, 500),
+        examId: entry.examId,
+        xp: safeXp,
+        level: safeLevel,
+        rankTitle: safeTitle,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (entry.syncToUserDoc) {
+      await updateDoc(doc(db, 'users', safeUid), {
+        xp: safeXp,
+        level: safeLevel,
+        rankTitle: safeTitle,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+    }
+
+    await writeAuditLog(
+      'update_leaderboard',
+      'leaderboard',
+      safeUid,
+      `Updated ${entry.examId} leaderboard for ${safeName}: Lvl ${safeLevel}, ${safeXp} XP`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function adminSeedLeaderboardFromUsers(
+  users: User[],
+  allXpLevels: XpLevel[],
+  targetExam?: ExamType
+): Promise<number> {
+  const filtered = targetExam
+    ? users.filter(u => u.selectedExam === targetExam)
+    : users;
+  if (filtered.length === 0) return 0;
+
+  let written = 0;
+  for (let i = 0; i < filtered.length; i += 350) {
+    const chunk = filtered.slice(i, i + 350);
+    const batch = writeBatch(db);
+    chunk.forEach(u => {
+      const effective = getEffectiveExamLevels(allXpLevels, u.selectedExam || 'jee-main');
+      const info = resolveLevelWithMaintenance(u.xp || 0, effective);
+      const ref = doc(db, 'leaderboards', sanitizeId(u.id, 'u'));
+      batch.set(
+        ref,
+        {
+          userId: u.id,
+          displayName: (u.name || 'Student').trim().slice(0, 80) || 'Student',
+          avatarUrl: (u.avatarUrl || '').trim().slice(0, 500),
+          examId: u.selectedExam || 'jee-main',
+          xp: Math.max(0, Math.min(10000000, Math.round(Number(u.xp || 0)))),
+          level: Math.max(1, Math.min(500, Math.round(Number(u.level || info.currentTier.level || 1)))),
+          rankTitle: (u.rankTitle || info.currentTier.title || 'Aspirant').trim().slice(0, 80),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      written += 1;
+    });
+    await batch.commit();
+  }
+
+  await writeAuditLog(
+    'sync_leaderboard',
+    'leaderboard',
+    targetExam || 'all',
+    `Synced ${written} student profiles into exam leaderboard`
+  );
+  return written;
+}
+
+// ============================================================================
+// BATCH-SPECIFIC XP HUB & 30-STUDENT COHORT LEAGUES
+// ============================================================================
+
+export async function fetchBatchXpConfig(courseId: string): Promise<BatchXpConfig> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  try {
+    const snap = await getDoc(doc(db, 'courses', safeCourseId, 'xpConfig', 'settings'));
+    if (!snap.exists()) {
+      return { courseId: safeCourseId, ...DEFAULT_BATCH_XP_CONFIG };
+    }
+    const d = snap.data();
+    return {
+      courseId: safeCourseId,
+      isEnabled: d.isEnabled !== false,
+      groupSize: Math.max(5, Math.min(100, Number(d.groupSize || 30))),
+      promoteTopCount: Math.max(1, Math.min(100, Number(d.promoteTopCount || 10))),
+      safeEndRank: Math.max(1, Math.min(100, Number(d.safeEndRank || 20))),
+      cycleLabel: String(d.cycleLabel || DEFAULT_BATCH_XP_CONFIG.cycleLabel),
+      updatedAt: formatTimestamp(d.updatedAt),
+    };
+  } catch (error) {
+    console.debug('fetchBatchXpConfig fallback:', error);
+    return { courseId: safeCourseId, ...DEFAULT_BATCH_XP_CONFIG };
+  }
+}
+
+export async function adminSaveBatchXpConfig(
+  config: Omit<BatchXpConfig, 'updatedAt'>
+): Promise<void> {
+  const safeCourseId = sanitizeId(config.courseId, 'course');
+  const safeSize = Math.max(5, Math.min(100, Math.round(Number(config.groupSize || 30))));
+  const safePromote = Math.max(1, Math.min(safeSize, Math.round(Number(config.promoteTopCount || 10))));
+  const safeEnd = Math.max(safePromote, Math.min(safeSize, Math.round(Number(config.safeEndRank || 20))));
+  const safeLabel = (config.cycleLabel.trim() || DEFAULT_BATCH_XP_CONFIG.cycleLabel).slice(0, 60);
+  const path = `courses/${safeCourseId}/xpConfig/settings`;
+
+  try {
+    await setDoc(doc(db, 'courses', safeCourseId, 'xpConfig', 'settings'), {
+      courseId: safeCourseId,
+      isEnabled: Boolean(config.isEnabled),
+      groupSize: safeSize,
+      promoteTopCount: safePromote,
+      safeEndRank: safeEnd,
+      cycleLabel: safeLabel,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      'save_batch_xp_config',
+      'batchXpConfig',
+      safeCourseId,
+      `Set league rules: ${safeSize}/group, top ${safePromote} promote, ${safePromote + 1}-${safeEnd} stay`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function fetchBatchXpLevels(
+  courseId: string,
+  includeInactive = false
+): Promise<XpLevel[]> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  try {
+    const colRef = collection(db, 'courses', safeCourseId, 'xpLevels');
+    const q = includeInactive
+      ? query(colRef, limit(100))
+      : query(colRef, where('isActive', '==', true), limit(100));
+    const snap = await getDocs(q);
+    return sortXpLevels(
+      snap.docs.map(d => mapXpLevelDoc(d.id, d.data() as Record<string, unknown>))
+    );
+  } catch (error) {
+    console.debug('fetchBatchXpLevels fallback:', error);
+    return [];
+  }
+}
+
+export async function adminSaveBatchXpLevel(
+  courseId: string,
+  input: Omit<XpLevel, 'id' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const levelId = existingId ? sanitizeId(existingId, 'blvl') : generateSafeId('blvl');
+  const path = `courses/${safeCourseId}/xpLevels/${levelId}`;
+  const safeLevel = Math.max(1, Math.min(500, Math.round(Number(input.level) || 1)));
+  const safeTitle = input.title.trim().slice(0, 80);
+  const safeMinXp = Math.max(0, Math.min(10000000, Math.round(Number(input.minXp) || 0)));
+  const safeMaxXp = Math.max(
+    safeMinXp + 1,
+    Math.min(10000000, Math.round(Number(input.maxXp) || safeMinXp + 500))
+  );
+  const safeMaintainXp = Math.max(0, Math.min(10000000, Math.round(Number(input.maintainXp ?? 0))));
+  const safeBadge = (input.badge.trim() || '🏆').slice(0, 16);
+
+  if (safeTitle.length < 2) {
+    throw new Error('Level title must be at least 2 characters.');
+  }
+
+  try {
+    const payload = {
+      level: safeLevel,
+      title: safeTitle,
+      minXp: safeMinXp,
+      maxXp: safeMaxXp,
+      maintainXp: safeMaintainXp,
+      examId: input.examId || 'global',
+      badge: safeBadge,
+      isActive: Boolean(input.isActive),
+      updatedAt: serverTimestamp(),
+    };
+    if (existingId) {
+      await updateDoc(doc(db, 'courses', safeCourseId, 'xpLevels', levelId), payload);
+    } else {
+      await setDoc(doc(db, 'courses', safeCourseId, 'xpLevels', levelId), {
+        id: levelId,
+        ...payload,
+      });
+    }
+    await writeAuditLog(
+      existingId ? 'update_batch_xp_level' : 'create_batch_xp_level',
+      'batchXpLevel',
+      `${safeCourseId}:${levelId}`,
+      `${existingId ? 'Updated' : 'Created'} batch level ${safeLevel}: ${safeTitle}`
+    );
+    return levelId;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteBatchXpLevel(
+  courseId: string,
+  levelId: string,
+  label: string
+): Promise<void> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const safeLevelId = sanitizeId(levelId, 'blvl');
+  const path = `courses/${safeCourseId}/xpLevels/${safeLevelId}`;
+  try {
+    await deleteDoc(doc(db, 'courses', safeCourseId, 'xpLevels', safeLevelId));
+    await writeAuditLog(
+      'delete_batch_xp_level',
+      'batchXpLevel',
+      `${safeCourseId}:${safeLevelId}`,
+      `Deleted batch XP level: ${label}`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+function mapBatchXpMemberDoc(
+  courseId: string,
+  id: string,
+  data: Record<string, unknown>
+): BatchXpMember {
+  const rawOutcome = data.lastOutcome;
+  const lastOutcome =
+    rawOutcome === 'promoted' ||
+    rawOutcome === 'stayed' ||
+    rawOutcome === 'demoted' ||
+    rawOutcome === 'new'
+      ? rawOutcome
+      : undefined;
+
+  return {
+    userId: String(data.userId || id),
+    courseId: String(data.courseId || courseId),
+    displayName: String(data.displayName || 'Student'),
+    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : '',
+    xp: Math.max(0, Number(data.xp || 0)),
+    level: Math.max(1, Number(data.level || 1)),
+    groupNumber: Math.max(1, Number(data.groupNumber || 1)),
+    lastOutcome,
+    lastRank: typeof data.lastRank === 'number' ? data.lastRank : undefined,
+    updatedAt: formatTimestamp(data.updatedAt),
+  };
+}
+
+export async function fetchBatchXpMembers(
+  courseId: string,
+  maxRows = 300
+): Promise<BatchXpMember[]> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  try {
+    const q = query(collection(db, 'courses', safeCourseId, 'xpMembers'), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => mapBatchXpMemberDoc(safeCourseId, d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => a.groupNumber - b.groupNumber || b.xp - a.xp || a.displayName.localeCompare(b.displayName));
+  } catch (error) {
+    console.debug('fetchBatchXpMembers error:', error);
+    return [];
+  }
+}
+
+export async function upsertStudentBatchXpMember(
+  courseId: string,
+  user: User,
+  xp: number,
+  groupSize = 30
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== user.id) return;
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const safeUid = sanitizeId(user.id, 'u');
+  const ref = doc(db, 'courses', safeCourseId, 'xpMembers', safeUid);
+  const safeName = (user.name || 'Student').trim().slice(0, 80) || 'Student';
+  const safeAvatar = (user.avatarUrl || '').trim().slice(0, 500);
+  const safeXp = Math.max(0, Math.min(10000000, Math.round(Number(xp || 0))));
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const existingList = await fetchBatchXpMembers(safeCourseId, 300);
+      const groupNumber = Math.max(1, Math.floor(existingList.length / Math.max(5, groupSize)) + 1);
+      await setDoc(ref, {
+        userId: user.id,
+        courseId: safeCourseId,
+        displayName: safeName,
+        avatarUrl: safeAvatar,
+        xp: safeXp,
+        level: 1,
+        groupNumber,
+        lastOutcome: 'new',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      // Strictly update only owner-permitted fields so admin-managed level/group remain intact
+      await updateDoc(ref, {
+        displayName: safeName,
+        avatarUrl: safeAvatar,
+        xp: safeXp,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    console.debug('upsertStudentBatchXpMember skipped:', error);
+  }
+}
+
+export async function adminUpsertBatchXpMember(
+  courseId: string,
+  member: {
+    userId: string;
+    displayName: string;
+    avatarUrl?: string;
+    xp: number;
+    level: number;
+    groupNumber: number;
+    lastOutcome?: BatchXpMember['lastOutcome'];
+    lastRank?: number;
+  }
+): Promise<void> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const safeUid = sanitizeId(member.userId, 'm');
+  const path = `courses/${safeCourseId}/xpMembers/${safeUid}`;
+  const ref = doc(db, 'courses', safeCourseId, 'xpMembers', safeUid);
+  const safeName = (member.displayName.trim() || 'Student').slice(0, 80);
+  const safeXp = Math.max(0, Math.min(10000000, Math.round(Number(member.xp || 0))));
+  const safeLevel = Math.max(1, Math.min(500, Math.round(Number(member.level || 1))));
+  const safeGroup = Math.max(1, Math.min(1000, Math.round(Number(member.groupNumber || 1))));
+
+  try {
+    const snap = await getDoc(ref);
+    const payload: Record<string, unknown> = {
+      displayName: safeName,
+      avatarUrl: (member.avatarUrl || '').trim().slice(0, 500),
+      xp: safeXp,
+      level: safeLevel,
+      groupNumber: safeGroup,
+      updatedAt: serverTimestamp(),
+    };
+    if (member.lastOutcome) {
+      payload.lastOutcome = member.lastOutcome;
+    }
+    if (typeof member.lastRank === 'number' && member.lastRank >= 1 && member.lastRank <= 100) {
+      payload.lastRank = Math.round(member.lastRank);
+    }
+
+    if (snap.exists()) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, {
+        userId: safeUid,
+        courseId: safeCourseId,
+        lastOutcome: member.lastOutcome || 'new',
+        ...payload,
+      });
+    }
+    await writeAuditLog(
+      'upsert_batch_xp_member',
+      'batchXpMember',
+      `${safeCourseId}:${safeUid}`,
+      `Updated ${safeName}: Group ${safeGroup}, Lvl ${safeLevel}, ${safeXp} XP`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteBatchXpMember(
+  courseId: string,
+  userId: string,
+  displayName: string
+): Promise<void> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const safeUid = sanitizeId(userId, 'm');
+  const path = `courses/${safeCourseId}/xpMembers/${safeUid}`;
+  try {
+    await deleteDoc(doc(db, 'courses', safeCourseId, 'xpMembers', safeUid));
+    await writeAuditLog(
+      'delete_batch_xp_member',
+      'batchXpMember',
+      `${safeCourseId}:${safeUid}`,
+      `Removed ${displayName} from batch XP league`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export async function adminSettleBatchCohortCycle(
+  courseId: string,
+  groups: BatchCohortGroup[]
+): Promise<{ promoted: number; stayed: number; demoted: number }> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  let promoted = 0;
+  let stayed = 0;
+  let demoted = 0;
+
+  const flat = groups.flatMap(g =>
+    g.members.map(m => ({ ...m, groupNumber: g.groupNumber }))
+  );
+
+  for (let i = 0; i < flat.length; i += 350) {
+    const chunk = flat.slice(i, i + 350);
+    const batch = writeBatch(db);
+    chunk.forEach(m => {
+      const outcome =
+        m.zone === 'promote' ? 'promoted' : m.zone === 'demote' ? 'demoted' : 'stayed';
+      if (outcome === 'promoted') promoted += 1;
+      else if (outcome === 'demoted') demoted += 1;
+      else stayed += 1;
+
+      const ref = doc(db, 'courses', safeCourseId, 'xpMembers', sanitizeId(m.userId, 'm'));
+      batch.update(ref, {
+        level: Math.max(1, Math.min(500, m.projectedLevel)),
+        groupNumber: Math.max(1, Math.min(1000, m.groupNumber)),
+        lastOutcome: outcome,
+        lastRank: Math.max(1, Math.min(100, m.rankInGroup)),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  }
+
+  await writeAuditLog(
+    'settle_batch_cohort',
+    'batchXpConfig',
+    safeCourseId,
+    `Settled cohort cycle: ${promoted} promoted, ${stayed} stayed, ${demoted} demoted`
+  );
+  return { promoted, stayed, demoted };
+}
+
+export async function adminSeedBatchXpMembersFromUsers(
+  courseId: string,
+  users: User[],
+  groupSize = 30
+): Promise<number> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  if (users.length === 0) return 0;
+  const sorted = [...users].sort((a, b) => (b.xp || 0) - (a.xp || 0));
+  const safeSize = Math.max(5, Math.min(100, groupSize));
+
+  let count = 0;
+  for (let i = 0; i < sorted.length; i += 350) {
+    const chunk = sorted.slice(i, i + 350);
+    const batch = writeBatch(db);
+    chunk.forEach((u, offsetIdx) => {
+      const globalIdx = i + offsetIdx;
+      const gn = Math.floor(globalIdx / safeSize) + 1;
+      const ref = doc(db, 'courses', safeCourseId, 'xpMembers', sanitizeId(u.id, 'u'));
+      batch.set(
+        ref,
+        {
+          userId: sanitizeId(u.id, 'u'),
+          courseId: safeCourseId,
+          displayName: (u.name || 'Student').trim().slice(0, 80) || 'Student',
+          avatarUrl: (u.avatarUrl || '').trim().slice(0, 500),
+          xp: Math.max(0, Math.min(10000000, Math.round(Number(u.xp || 0)))),
+          level: Math.max(1, Math.min(500, Math.round(Number(u.level || 1)))),
+          groupNumber: gn,
+          lastOutcome: 'new',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      count += 1;
+    });
+    await batch.commit();
+  }
+
+  await writeAuditLog(
+    'sync_batch_xp_members',
+    'batchXpConfig',
+    safeCourseId,
+    `Synced ${count} students into ${Math.ceil(count / safeSize)} cohort group(s)`
+  );
+  return count;
+}
+
+// ============================================================================
+// OWNER-CREATED CUSTOM RBAC ROLES (/customRoles)
+// ============================================================================
+
+const VALID_ROLE_ACCENTS: RoleAccent[] = [
+  'emerald',
+  'indigo',
+  'amber',
+  'sky',
+  'rose',
+  'violet',
+  'teal',
+  'orange',
+  'slate',
+];
+
+const VALID_ADMIN_TABS = new Set([
+  'overview',
+  'live_classes',
+  'courses',
+  'course_content',
+  'tests',
+  'pdf_import',
+  'questions',
+  'topics',
+  'pyqs',
+  'orders',
+  'students',
+  'schedules',
+  'announcements',
+  'xp_levels',
+  'access',
+]);
+
+export async function fetchCustomRoles(): Promise<CustomRoleDefinition[]> {
+  const path = 'customRoles';
+  try {
+    const q = query(collection(db, 'customRoles'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => {
+        const data = d.data();
+        return {
+          ...(data as Omit<CustomRoleDefinition, 'createdAt' | 'updatedAt'>),
+          createdAt: formatTimestamp(data.createdAt),
+          updatedAt: formatTimestamp(data.updatedAt),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch (error) {
+    console.debug('fetchCustomRoles fallback:', error);
+    return [];
+  }
+}
+
+export async function adminSaveCustomRole(
+  input: Omit<CustomRoleDefinition, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Must be signed in as owner/super admin.');
+  const safeName = input.name.trim().slice(0, 80);
+  if (safeName.length < 2) throw new Error('Role name must be at least 2 characters.');
+  const safeShort = (input.shortLabel || safeName.slice(0, 12)).trim().slice(0, 24);
+  const safeTabs = Array.from(
+    new Set((input.allowedTabs || []).filter(t => VALID_ADMIN_TABS.has(t)))
+  ).slice(0, 14);
+  if (safeTabs.length === 0) throw new Error('Select at least one allowed admin section.');
+  const safeAccent: RoleAccent = VALID_ROLE_ACCENTS.includes(input.accent) ? input.accent : 'violet';
+  const id = existingId ? sanitizeId(existingId, 'role') : sanitizeId(`role-${safeName}`, 'role');
+  const path = `customRoles/${id}`;
+
+  const fields = {
+    name: safeName,
+    shortLabel: safeShort || 'Custom',
+    description: (input.description || '').trim().slice(0, 300),
+    accent: safeAccent,
+    allowedTabs: safeTabs,
+    requiresExamScope: Boolean(input.requiresExamScope),
+    canEditContent: input.isReadOnly ? false : Boolean(input.canEditContent),
+    canDeleteContent: input.isReadOnly ? false : Boolean(input.canDeleteContent),
+    canManageOrders: input.isReadOnly ? false : Boolean(input.canManageOrders),
+    canManageStudents: Boolean(input.canManageStudents),
+    canManageXpLevels: input.isReadOnly ? false : Boolean(input.canManageXpLevels),
+    canManageSchedules: input.isReadOnly ? false : Boolean(input.canManageSchedules),
+    canManageAnnouncements: input.isReadOnly ? false : Boolean(input.canManageAnnouncements),
+    canHostLive: input.isReadOnly ? false : Boolean(input.canHostLive),
+    isReadOnly: Boolean(input.isReadOnly),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'customRoles', id), fields);
+      await writeAuditLog('update_custom_role', 'customRole', id, `Updated custom role "${safeName}"`);
+    } else {
+      await setDoc(doc(db, 'customRoles', id), {
+        id,
+        ...fields,
+        createdBy: uid.slice(0, 128),
+        createdAt: serverTimestamp(),
+      });
+      await writeAuditLog('create_custom_role', 'customRole', id, `Created custom role "${safeName}"`);
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteCustomRole(roleId: string, name: string): Promise<void> {
+  const safeId = sanitizeId(roleId, 'role');
+  const path = `customRoles/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'customRoles', safeId));
+    await writeAuditLog('delete_custom_role', 'customRole', safeId, `Deleted custom role "${name}"`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// ADMIN-MANAGED TEST SUBJECTS (/testSubjects)
+// ============================================================================
+
+export function toSubjectSlug(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return cleaned || 'general';
+}
+
+export async function fetchActiveTestSubjects(maxRows = 120): Promise<ManagedSubject[]> {
+  try {
+    const q = query(collection(db, 'testSubjects'), where('isActive', '==', true), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => {
+        const data = d.data();
+        return {
+          ...(data as Omit<ManagedSubject, 'updatedAt'>),
+          updatedAt: formatTimestamp(data.updatedAt),
+        };
+      })
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
+  } catch (error) {
+    console.debug('fetchActiveTestSubjects fallback:', error);
+    return [];
+  }
+}
+
+export async function adminFetchAllTestSubjects(maxRows = 120): Promise<ManagedSubject[]> {
+  const path = 'testSubjects';
+  try {
+    const q = query(collection(db, 'testSubjects'), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => {
+        const data = d.data();
+        return {
+          ...(data as Omit<ManagedSubject, 'updatedAt'>),
+          updatedAt: formatTimestamp(data.updatedAt),
+        };
+      })
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function adminSaveTestSubject(
+  input: Omit<ManagedSubject, 'id' | 'slug' | 'updatedAt'> & { slug?: string },
+  existingId?: string
+): Promise<string> {
+  const safeName = input.name.trim().slice(0, 60);
+  if (!safeName) throw new Error('Subject name is required.');
+  const slug = toSubjectSlug(input.slug || safeName);
+  const examId = input.examId || 'all';
+  const id = existingId
+    ? sanitizeId(existingId, 'subj')
+    : sanitizeId(examId === 'all' ? `subj-${slug}` : `subj-${examId}-${slug}`, 'subj');
+  const path = `testSubjects/${id}`;
+  const payload = {
+    id,
+    name: safeName,
+    slug,
+    examId,
+    icon: (input.icon || '📘').trim().slice(0, 16),
+    order: Math.max(0, Math.min(500, Math.round(Number(input.order) || 1))),
+    isActive: input.isActive !== false,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'testSubjects', id), payload, { merge: true });
+    await writeAuditLog(
+      existingId ? 'update_test_subject' : 'create_test_subject',
+      'testSubject',
+      id,
+      `${existingId ? 'Updated' : 'Added'} test subject "${safeName}" (${examId})`
+    );
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteTestSubject(id: string, name: string): Promise<void> {
+  const safeId = sanitizeId(id, 'subj');
+  const path = `testSubjects/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'testSubjects', safeId));
+    await writeAuditLog('delete_test_subject', 'testSubject', safeId, `Deleted test subject "${name}"`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminSeedDefaultTestSubjects(): Promise<number> {
+  const defaults: Array<{ name: string; slug: string; icon: string; order: number }> = [
+    { name: 'Physics', slug: 'physics', icon: '⚛️', order: 1 },
+    { name: 'Chemistry', slug: 'chemistry', icon: '🧪', order: 2 },
+    { name: 'Mathematics', slug: 'mathematics', icon: '📐', order: 3 },
+    { name: 'Biology', slug: 'biology', icon: '🧬', order: 4 },
+    { name: 'English', slug: 'english', icon: '📖', order: 5 },
+    { name: 'Reasoning', slug: 'reasoning', icon: '🧩', order: 6 },
+    { name: 'General Awareness', slug: 'general-awareness', icon: '🌍', order: 7 },
+  ];
+  const batch = writeBatch(db);
+  defaults.forEach(item => {
+    const id = `subj-${item.slug}`;
+    batch.set(doc(db, 'testSubjects', id), {
+      id,
+      name: item.name,
+      slug: item.slug,
+      examId: 'all',
+      icon: item.icon,
+      order: item.order,
+      isActive: true,
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await batch.commit();
+  await writeAuditLog('seed_test_subjects', 'testSubject', 'defaults', `Loaded ${defaults.length} default test subjects`);
+  return defaults.length;
+}
+
+// ============================================================================
+// PREVIOUS YEAR QUESTIONS (PYQ BANK: /pyqs)
+// ============================================================================
+
+export async function fetchActivePyqs(examId?: ExamType, maxRows = 300): Promise<PyqQuestion[]> {
+  try {
+    const q = examId
+      ? query(
+          collection(db, 'pyqs'),
+          where('isActive', '==', true),
+          where('examId', '==', examId),
+          limit(maxRows)
+        )
+      : query(collection(db, 'pyqs'), where('isActive', '==', true), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => {
+        const data = d.data();
+        return {
+          ...(data as Omit<PyqQuestion, 'createdAt' | 'updatedAt'>),
+          createdAt: formatTimestamp(data.createdAt),
+          updatedAt: formatTimestamp(data.updatedAt),
+        };
+      })
+      .sort((a, b) => b.year - a.year || a.subject.localeCompare(b.subject) || a.chapter.localeCompare(b.chapter));
+  } catch (error) {
+    console.debug('fetchActivePyqs fallback:', error);
+    return [];
+  }
+}
+
+export async function adminFetchAllPyqs(examScope?: ExamType[], maxRows = 400): Promise<PyqQuestion[]> {
+  const path = 'pyqs';
+  try {
+    const q =
+      examScope && examScope.length > 0
+        ? query(collection(db, 'pyqs'), where('examId', 'in', examScope.slice(0, 7)), limit(maxRows))
+        : query(collection(db, 'pyqs'), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => {
+        const data = d.data();
+        return {
+          ...(data as Omit<PyqQuestion, 'createdAt' | 'updatedAt'>),
+          createdAt: formatTimestamp(data.createdAt),
+          updatedAt: formatTimestamp(data.updatedAt),
+        };
+      })
+      .sort((a, b) => b.year - a.year || a.subject.localeCompare(b.subject) || a.chapter.localeCompare(b.chapter));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+function sanitizePyqPayload(
+  input: Omit<PyqQuestion, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+  id: string,
+  uid: string
+) {
+  const questionType = input.questionType === 'numerical' ? 'numerical' : 'single';
+  const cleanOptions =
+    questionType === 'single'
+      ? (input.options || [])
+          .filter(o => o && o.id && o.text && o.text.trim())
+          .slice(0, 6)
+          .map((o, idx) => ({
+            id: String(o.id || String.fromCharCode(97 + idx)).trim().slice(0, 16),
+            text: String(o.text).trim().slice(0, 500),
+          }))
+      : [];
+  const rawYear = Math.round(Number(input.year) || new Date().getFullYear());
+  const safeYear = Math.max(1990, Math.min(2035, rawYear));
+  return {
+    id,
+    examId: input.examId,
+    subject: (input.subject || 'General').trim().slice(0, 60) || 'General',
+    chapter: (input.chapter || 'General').trim().slice(0, 120) || 'General',
+    year: safeYear,
+    shift: (input.shift || '').trim().slice(0, 60),
+    questionText: (input.questionText || '').trim().slice(0, 2000),
+    questionType,
+    options: cleanOptions,
+    correctAnswerText: (input.correctAnswerText || '').trim().slice(0, 200),
+    explanation: (input.explanation || '').trim().slice(0, 2000),
+    difficulty: (['Easy', 'Moderate', 'Hard'].includes(input.difficulty) ? input.difficulty : 'Moderate') as 'Easy' | 'Moderate' | 'Hard',
+    isActive: input.isActive !== false,
+    createdBy: uid.slice(0, 128),
+  };
+}
+
+export async function adminSavePyq(
+  input: Omit<PyqQuestion, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Must be signed in as admin.');
+  const id = existingId ? sanitizeId(existingId, 'pyq') : generateSafeId('pyq');
+  const path = `pyqs/${id}`;
+  const clean = sanitizePyqPayload(input, id, uid);
+  if (clean.questionText.length < 2) throw new Error('Question text must be at least 2 characters.');
+  if (!clean.correctAnswerText) throw new Error('Correct answer is required.');
+
+  try {
+    if (existingId) {
+      const { id: _id, createdBy: _cb, ...updateFields } = clean;
+      await updateDoc(doc(db, 'pyqs', id), {
+        ...updateFields,
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog('update_pyq', 'pyq', id, `Updated PYQ (${clean.examId} · ${clean.subject} · ${clean.year})`);
+    } else {
+      await setDoc(doc(db, 'pyqs', id), {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog('create_pyq', 'pyq', id, `Added PYQ (${clean.examId} · ${clean.subject} · ${clean.year})`);
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminBulkUploadPyqs(
+  items: Array<Omit<PyqQuestion, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>>
+): Promise<number> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Must be signed in as admin.');
+  const valid = items.filter(it => (it.questionText || '').trim().length >= 2 && (it.correctAnswerText || '').trim().length >= 1);
+  if (valid.length === 0) throw new Error('No valid PYQ rows found to upload.');
+  let count = 0;
+  for (let i = 0; i < valid.length; i += 250) {
+    const chunk = valid.slice(i, i + 250);
+    const batch = writeBatch(db);
+    chunk.forEach((it, offset) => {
+      const id = generateSafeId(`pyq${i + offset}`);
+      const clean = sanitizePyqPayload(it, id, uid);
+      batch.set(doc(db, 'pyqs', id), {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      count += 1;
+    });
+    await batch.commit();
+  }
+  await writeAuditLog('bulk_upload_pyq', 'pyq', 'bulk', `Bulk uploaded ${count} PYQ questions`);
+  return count;
+}
+
+export async function adminDeletePyq(pyqId: string, label = pyqId): Promise<void> {
+  const safeId = sanitizeId(pyqId, 'pyq');
+  const path = `pyqs/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'pyqs', safeId));
+    await writeAuditLog('delete_pyq', 'pyq', safeId, `Deleted PYQ "${label.slice(0, 60)}"`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// APP CONFIG: STUDENT TEST SECTION TABS (/appConfig/testTabs)
+// ============================================================================
+
+export async function fetchTestTabsConfig(): Promise<TestTabsConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'appConfig', 'testTabs'));
+    if (!snap.exists()) {
+      return { ...DEFAULT_TEST_TABS_CONFIG };
+    }
+    const data = snap.data();
+    return {
+      ...DEFAULT_TEST_TABS_CONFIG,
+      id: 'testTabs',
+      fullLabel: typeof data.fullLabel === 'string' && data.fullLabel.trim().length >= 2 ? data.fullLabel.trim().slice(0, 40) : DEFAULT_TEST_TABS_CONFIG.fullLabel,
+      fullEnabled: typeof data.fullEnabled === 'boolean' ? data.fullEnabled : DEFAULT_TEST_TABS_CONFIG.fullEnabled,
+      fullOrder: typeof data.fullOrder === 'number' ? data.fullOrder : DEFAULT_TEST_TABS_CONFIG.fullOrder,
+      partLabel: typeof data.partLabel === 'string' && data.partLabel.trim().length >= 2 ? data.partLabel.trim().slice(0, 40) : DEFAULT_TEST_TABS_CONFIG.partLabel,
+      partEnabled: typeof data.partEnabled === 'boolean' ? data.partEnabled : DEFAULT_TEST_TABS_CONFIG.partEnabled,
+      partOrder: typeof data.partOrder === 'number' ? data.partOrder : DEFAULT_TEST_TABS_CONFIG.partOrder,
+      subjectLabel: typeof data.subjectLabel === 'string' && data.subjectLabel.trim().length >= 2 ? data.subjectLabel.trim().slice(0, 40) : DEFAULT_TEST_TABS_CONFIG.subjectLabel,
+      subjectEnabled: typeof data.subjectEnabled === 'boolean' ? data.subjectEnabled : DEFAULT_TEST_TABS_CONFIG.subjectEnabled,
+      subjectOrder: typeof data.subjectOrder === 'number' ? data.subjectOrder : DEFAULT_TEST_TABS_CONFIG.subjectOrder,
+      chapterLabel: typeof data.chapterLabel === 'string' && data.chapterLabel.trim().length >= 2 ? data.chapterLabel.trim().slice(0, 40) : DEFAULT_TEST_TABS_CONFIG.chapterLabel,
+      chapterEnabled: typeof data.chapterEnabled === 'boolean' ? data.chapterEnabled : DEFAULT_TEST_TABS_CONFIG.chapterEnabled,
+      chapterOrder: typeof data.chapterOrder === 'number' ? data.chapterOrder : DEFAULT_TEST_TABS_CONFIG.chapterOrder,
+      updatedAt: formatTimestamp(data.updatedAt),
+    };
+  } catch (error) {
+    console.debug('fetchTestTabsConfig fallback:', error);
+    return { ...DEFAULT_TEST_TABS_CONFIG };
+  }
+}
+
+export async function adminSaveTestTabsConfig(
+  input: Omit<TestTabsConfig, 'updatedAt'>
+): Promise<void> {
+  const path = 'appConfig/testTabs';
+  const clampOrder = (n: number, fallback: number) =>
+    Math.max(1, Math.min(4, Math.round(Number(n) || fallback)));
+  const cleanLabel = (val: string, fallback: string) => {
+    const trimmed = (val || '').trim().slice(0, 40);
+    if (trimmed.length < 2) return fallback;
+    return trimmed;
+  };
+  const payload = {
+    id: 'testTabs',
+    fullLabel: cleanLabel(input.fullLabel, DEFAULT_TEST_TABS_CONFIG.fullLabel),
+    fullEnabled: Boolean(input.fullEnabled),
+    fullOrder: clampOrder(input.fullOrder, 1),
+    partLabel: cleanLabel(input.partLabel, DEFAULT_TEST_TABS_CONFIG.partLabel),
+    partEnabled: Boolean(input.partEnabled),
+    partOrder: clampOrder(input.partOrder, 2),
+    subjectLabel: cleanLabel(input.subjectLabel, DEFAULT_TEST_TABS_CONFIG.subjectLabel),
+    subjectEnabled: Boolean(input.subjectEnabled),
+    subjectOrder: clampOrder(input.subjectOrder, 3),
+    chapterLabel: cleanLabel(input.chapterLabel, DEFAULT_TEST_TABS_CONFIG.chapterLabel),
+    chapterEnabled: Boolean(input.chapterEnabled),
+    chapterOrder: clampOrder(input.chapterOrder, 4),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'appConfig', 'testTabs'), payload);
+    await writeAuditLog('update_test_tabs', 'appConfig', 'testTabs', 'Updated Test section tab labels, visibility, and order');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+
+
+

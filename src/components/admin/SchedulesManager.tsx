@@ -8,6 +8,7 @@ import { Calendar, Edit2, X } from 'lucide-react';
 interface SchedulesManagerProps {
   schedules: ManagedExamSchedule[];
   loading: boolean;
+  allowedExamIds?: ExamType[];
   onRefresh: () => Promise<void>;
   onSeedSchedules: () => void;
   onToast: (msg: string, type?: 'success' | 'error') => void;
@@ -16,6 +17,7 @@ interface SchedulesManagerProps {
 export const SchedulesManager: React.FC<SchedulesManagerProps> = ({
   schedules,
   loading,
+  allowedExamIds,
   onRefresh,
   onSeedSchedules,
   onToast,
@@ -23,7 +25,12 @@ export const SchedulesManager: React.FC<SchedulesManagerProps> = ({
   const [editing, setEditing] = useState<Omit<ManagedExamSchedule, 'updatedAt'> | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const mergedRows = EXAMS_LIST.map(ex => {
+  const scopedExams =
+    allowedExamIds && allowedExamIds.length > 0
+      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
+      : EXAMS_LIST;
+
+  const mergedRows = scopedExams.map(ex => {
     const cloud = schedules.find(s => s.examId === ex.id);
     if (cloud) return { ...cloud, source: 'Firestore' as const };
     const local = EXAM_SCHEDULES[ex.id];
@@ -68,7 +75,7 @@ export const SchedulesManager: React.FC<SchedulesManagerProps> = ({
         <p className="text-sm text-slate-600">
           Updates here override the default target dates inside every student&apos;s Home screen countdown timer.
         </p>
-        {schedules.length === 0 && (
+        {schedules.length === 0 && (!allowedExamIds || allowedExamIds.length === 0) && (
           <button
             type="button"
             onClick={onSeedSchedules}

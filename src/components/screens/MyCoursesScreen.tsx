@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { EXAMS_LIST } from '../../data/mockData';
 import { ExamType, ManagedCourse } from '../../types';
 import { courseMatchesExam, formatCourseExamsLabel } from '../../utils/courseMeta';
+import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
 import { CheckoutConfirmPayload, CourseCheckoutModal } from '../course/CourseCheckoutModal';
 import {
   ArrowRight,
@@ -259,31 +260,44 @@ export const MyCoursesScreen: React.FC = () => {
                 key={course.id}
                 className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden flex flex-col justify-between transition-colors hover:border-slate-300"
               >
-                {/* Clean Dark Batch Banner */}
-                <div className="px-5 py-4 bg-[#0F172A] text-white space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 font-medium">
-                    <span className="truncate">
-                      {examLabel} · {COURSE_TYPE_LABEL[course.courseType] || 'Program'}
-                      {course.batchTag ? ` · ${course.batchTag}` : ''}
-                    </span>
-                    {isEnrolled ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold shrink-0">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Enrolled
-                      </span>
-                    ) : isPending ? (
-                      <span className="inline-flex items-center gap-1 text-amber-300 font-semibold shrink-0">
-                        <Clock className="w-3.5 h-3.5" />
-                        Pending Verify
-                      </span>
-                    ) : null}
-                  </div>
-                  <h3 className="font-display text-lg font-bold text-white leading-snug">
-                    {course.title}
-                  </h3>
-                  {course.teacherSubtitle && (
-                    <p className="text-xs text-slate-300 truncate">{course.teacherSubtitle}</p>
+                {/* Batch Banner Header */}
+                <div className={`relative overflow-hidden px-5 py-4 text-white ${getBannerPreset(course.bannerUrl).gradientClass}`}>
+                  {isSafeImageBannerUrl(course.bannerUrl) && (
+                    <img
+                      src={course.bannerUrl}
+                      alt={course.title}
+                      className="absolute inset-0 w-full h-full object-cover"
+                      onError={e => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                    />
                   )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/55 to-slate-950/35 pointer-events-none" />
+                  <div className="relative space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-200 font-medium">
+                      <span className="truncate">
+                        {examLabel} · {COURSE_TYPE_LABEL[course.courseType] || 'Program'}
+                        {course.batchTag ? ` · ${course.batchTag}` : ''}
+                      </span>
+                      {isEnrolled ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Enrolled
+                        </span>
+                      ) : isPending ? (
+                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold shrink-0">
+                          <Clock className="w-3.5 h-3.5" />
+                          Pending Verify
+                        </span>
+                      ) : null}
+                    </div>
+                    <h3 className="font-display text-lg font-bold text-white leading-snug">
+                      {course.title}
+                    </h3>
+                    {course.teacherSubtitle && (
+                      <p className="text-xs text-slate-200 truncate">{course.teacherSubtitle}</p>
+                    )}
+                  </div>
                 </div>
 
                 {/* Body */}

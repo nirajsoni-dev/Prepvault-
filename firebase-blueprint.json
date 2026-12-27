@@ -2,15 +2,36 @@
   "entities": {
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Trusted administrator role document keyed by Firebase Auth UID",
+      "description": "Trusted administrator role document keyed by Firebase Auth UID with optional exam-level scoping",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "minLength": 3, "maxLength": 150 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "role": { "type": "string", "enum": ["super_admin", "admin", "editor"] },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "admin",
+            "exam_admin",
+            "exam_editor",
+            "live_host",
+            "editor",
+            "test_manager",
+            "finance_manager",
+            "community_manager",
+            "support_agent",
+            "analyst",
+            "custom"
+          ]
+        },
+        "customRoleId": { "type": "string", "maxLength": 128 },
+        "assignedExams": { "type": "array", "description": "Bounded list (0 to 7) of exam IDs for exam-scoped roles" },
+        "title": { "type": "string", "maxLength": 60 },
+        "isActive": { "type": "boolean" },
         "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "name", "role", "addedBy", "createdAt"]
     },
@@ -132,9 +153,11 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 2, "maxLength": 160 },
         "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
-        "category": { "type": "string", "enum": ["Full Test", "Practice Test", "Subject Test", "Chapter Test"] },
+        "category": { "type": "string", "enum": ["Full Test", "Part Test", "Practice Test", "Subject Test", "Chapter Test"] },
         "courseId": { "type": "string", "maxLength": 128 },
-        "subject": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "chapter": { "type": "string", "maxLength": 120 },
+        "bannerUrl": { "type": "string", "maxLength": 500 },
         "totalQuestions": { "type": "number" },
         "durationMinutes": { "type": "number" },
         "totalMarks": { "type": "number" },
@@ -261,6 +284,7 @@
         "durationLabel": { "type": "string", "maxLength": 60 },
         "batchTag": { "type": "string", "maxLength": 40 },
         "teacherSubtitle": { "type": "string", "maxLength": 100 },
+        "bannerUrl": { "type": "string", "maxLength": 500 },
         "upiId": { "type": "string", "maxLength": 100 },
         "couponCode": { "type": "string", "maxLength": 32 },
         "couponDiscountPercent": { "type": "number" },
@@ -468,6 +492,178 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["viewerUid", "viewerName", "status", "createdAt", "updatedAt"]
+    },
+    "XpLevel": {
+      "title": "XpLevel",
+      "description": "Admin-managed XP rank tier shown in the student XP Hub",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "number" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "minXp": { "type": "number" },
+        "maxXp": { "type": "number" },
+        "maintainXp": { "type": "number", "description": "Minimum XP required to maintain this level" },
+        "examId": { "type": "string", "enum": ["global", "jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "badge": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "level", "title", "minXp", "maxXp", "badge", "isActive", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public PII-free exam leaderboard card keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "rankTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "examId", "xp", "level", "rankTitle", "updatedAt"]
+    },
+    "BatchXpConfig": {
+      "title": "BatchXpConfig",
+      "description": "Per-batch 30-student cohort league configuration",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isEnabled": { "type": "boolean" },
+        "groupSize": { "type": "number" },
+        "promoteTopCount": { "type": "number" },
+        "safeEndRank": { "type": "number" },
+        "cycleLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "isEnabled", "groupSize", "promoteTopCount", "safeEndRank", "cycleLabel", "updatedAt"]
+    },
+    "BatchXpMember": {
+      "title": "BatchXpMember",
+      "description": "Student entry inside a batch 30-student XP league cohort (no PII)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "groupNumber": { "type": "number" },
+        "lastOutcome": { "type": "string", "enum": ["promoted", "stayed", "demoted", "new"] },
+        "lastRank": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "displayName", "xp", "level", "groupNumber", "updatedAt"]
+    },
+    "CustomRole": {
+      "title": "CustomRole",
+      "description": "Owner-defined custom RBAC role with allowed tabs and granular permission flags",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shortLabel": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "description": { "type": "string", "maxLength": 300 },
+        "accent": { "type": "string", "enum": ["emerald", "indigo", "amber", "sky", "rose", "violet", "teal", "orange", "slate"] },
+        "allowedTabs": { "type": "array", "description": "Bounded list (1 to 15) of allowed AdminTab IDs" },
+        "requiresExamScope": { "type": "boolean" },
+        "canEditContent": { "type": "boolean" },
+        "canDeleteContent": { "type": "boolean" },
+        "canManageOrders": { "type": "boolean" },
+        "canManageStudents": { "type": "boolean" },
+        "canManageXpLevels": { "type": "boolean" },
+        "canManageSchedules": { "type": "boolean" },
+        "canManageAnnouncements": { "type": "boolean" },
+        "canHostLive": { "type": "boolean" },
+        "isReadOnly": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "shortLabel", "description", "accent", "allowedTabs",
+        "requiresExamScope", "canEditContent", "canDeleteContent",
+        "canManageOrders", "canManageStudents", "canManageXpLevels",
+        "canManageSchedules", "canManageAnnouncements", "canHostLive",
+        "isReadOnly", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "TestSubject": {
+      "title": "TestSubject",
+      "description": "Admin-managed subject filter used in Test Series and PYQ Archive",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[a-z0-9\\-]+$" },
+        "examId": { "type": "string", "enum": ["all", "jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "icon": { "type": "string", "maxLength": 16 },
+        "order": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "slug", "examId", "icon", "order", "isActive", "updatedAt"]
+    },
+    "PyqQuestion": {
+      "title": "PyqQuestion",
+      "description": "Previous Year Question organized by exam, subject, chapter, and year",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "chapter": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "year": { "type": "number" },
+        "shift": { "type": "string", "maxLength": 60 },
+        "questionText": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "questionType": { "type": "string", "enum": ["single", "numerical"] },
+        "options": { "type": "array", "description": "Bounded up to 6 options for MCQ questions" },
+        "correctAnswerText": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "difficulty": { "type": "string", "enum": ["Easy", "Moderate", "Hard"] },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "examId", "subject", "chapter", "year", "questionText",
+        "questionType", "correctAnswerText", "explanation", "difficulty",
+        "isActive", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "TestTabsConfig": {
+      "title": "TestTabsConfig",
+      "description": "Admin-managed student Test section tabs configuration (Mock Full Syllabus, Part Test, Subject Wise, Chapter Wise)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["testTabs"] },
+        "fullLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "fullEnabled": { "type": "boolean" },
+        "fullOrder": { "type": "number" },
+        "partLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "partEnabled": { "type": "boolean" },
+        "partOrder": { "type": "number" },
+        "subjectLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "subjectEnabled": { "type": "boolean" },
+        "subjectOrder": { "type": "number" },
+        "chapterLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "chapterEnabled": { "type": "boolean" },
+        "chapterOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "fullLabel", "fullEnabled", "fullOrder",
+        "partLabel", "partEnabled", "partOrder",
+        "subjectLabel", "subjectEnabled", "subjectOrder",
+        "chapterLabel", "chapterEnabled", "chapterOrder",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -566,6 +762,42 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable log of admin mutations"
+    },
+    "/xpLevels/{levelId}": {
+      "schema": { "$ref": "#/entities/XpLevel" },
+      "description": "Admin-managed global and exam-specific XP Hub levels with maintenance XP"
+    },
+    "/leaderboards/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public PII-free exam-specific leaderboard entries keyed by Auth UID"
+    },
+    "/courses/{courseId}/xpConfig/{docId}": {
+      "schema": { "$ref": "#/entities/BatchXpConfig" },
+      "description": "Batch-specific 30-student cohort league configuration"
+    },
+    "/courses/{courseId}/xpLevels/{levelId}": {
+      "schema": { "$ref": "#/entities/XpLevel" },
+      "description": "Batch-specific XP Hub league level titles and badges"
+    },
+    "/courses/{courseId}/xpMembers/{userId}": {
+      "schema": { "$ref": "#/entities/BatchXpMember" },
+      "description": "Enrolled students partitioned into 30-student league cohorts with promotion/demotion state"
+    },
+    "/customRoles/{roleId}": {
+      "schema": { "$ref": "#/entities/CustomRole" },
+      "description": "Owner-defined custom RBAC roles assignable in admins collection"
+    },
+    "/testSubjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/TestSubject" },
+      "description": "Admin-managed test subjects shown as subject-wise filters in Tests and PYQ Archive"
+    },
+    "/pyqs/{pyqId}": {
+      "schema": { "$ref": "#/entities/PyqQuestion" },
+      "description": "Exam, subject, chapter, and year-tagged Previous Year Questions for Practice"
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/TestTabsConfig" },
+      "description": "Admin-managed app configuration such as student Test section tabs (Mock Full Syllabus, Part Test, Subject Wise, Chapter Wise)"
     }
   }
 }

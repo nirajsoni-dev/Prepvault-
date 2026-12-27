@@ -4,7 +4,9 @@ import { Logo } from '../common/Logo';
 import { EXAMS_LIST } from '../../data/mockData';
 import { BatchNotice, SubjectType, Test } from '../../types';
 import { fetchBatchNotices } from '../../firebase/adminService';
+import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
 import {
+  Archive,
   ChevronRight,
   Play,
   Clock,
@@ -48,6 +50,8 @@ export const HomeScreen: React.FC = () => {
     enrollments,
     courses,
     topics,
+    pyqs,
+    openPracticePyq,
   } = useApp();
 
   const [dismissedAnnIds, setDismissedAnnIds] = useState<string[]>([]);
@@ -95,6 +99,29 @@ export const HomeScreen: React.FC = () => {
   const unfinishedTest = getLastUnfinishedTest();
   const recommendedTests = getRecommendedTests();
   const latestTests = getLatestTests();
+
+  const examPyqCards = useMemo(() => {
+    const scoped = pyqs.filter(q => q.isActive && q.examId === selectedExam);
+    const groups = new Map<string, { subject: string; year: number; count: number; chapters: Set<string> }>();
+    scoped.forEach(q => {
+      const key = `${q.subject.trim().toLowerCase()}__${q.year}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.count += 1;
+        existing.chapters.add(q.chapter);
+      } else {
+        groups.set(key, {
+          subject: q.subject.trim(),
+          year: q.year,
+          count: 1,
+          chapters: new Set([q.chapter]),
+        });
+      }
+    });
+    return Array.from(groups.values())
+      .sort((a, b) => b.year - a.year || b.count - a.count)
+      .slice(0, 6);
+  }, [pyqs, selectedExam]);
 
   const quickSubjects: { id: SubjectType; name: string; icon: React.ElementType; tint: string }[] = [
     { id: 'physics', name: 'Physics', icon: Atom, tint: 'text-indigo-600 bg-indigo-50' },
@@ -394,6 +421,80 @@ export const HomeScreen: React.FC = () => {
         </div>
       </section>
 
+      {/* Previous Year Questions (PYQ) Archive */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Archive className="w-4 h-4 text-indigo-600" />
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              Previous Year Questions (PYQ)
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => openPracticePyq({ mode: 'pyq' })}
+            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            Open PYQ Archive
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {examPyqCards.length === 0 ? (
+          <div className="bg-white border border-dashed border-slate-300 rounded-2xl px-5 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-slate-800">
+                No {activeExamInfo.shortName} PYQs uploaded yet
+              </p>
+              <p className="text-xs text-slate-500">
+                Subject, chapter &amp; year-wise PYQs added in the Admin Panel appear right here and inside Practice.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openPracticePyq({ mode: 'pyq' })}
+              className="px-4 py-2 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              Browse Archive
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {examPyqCards.map(card => (
+              <button
+                key={`${card.subject}-${card.year}`}
+                type="button"
+                onClick={() =>
+                  openPracticePyq({
+                    mode: 'pyq',
+                    subject: card.subject,
+                    year: card.year,
+                  })
+                }
+                className="bg-white border border-slate-200/80 hover:border-indigo-300 rounded-2xl p-4 text-left transition-all hover:-translate-y-0.5 cursor-pointer group flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-indigo-700">
+                    <span className="font-mono">{card.year}</span>
+                    <span className="text-slate-300">·</span>
+                    <span className="text-slate-500 font-medium truncate">{activeExamInfo.shortName}</span>
+                  </div>
+                  <h3 className="font-display text-sm font-bold text-slate-900 group-hover:text-indigo-700 transition-colors truncate">
+                    {card.subject}
+                  </h3>
+                  <p className="text-xs text-slate-500 tabular-nums">
+                    {card.count} {card.count === 1 ? 'question' : 'questions'} · {card.chapters.size} {card.chapters.size === 1 ? 'chapter' : 'chapters'}
+                  </p>
+                </div>
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Recommended Tests + Daily Challenges Split on Desktop */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section className="lg:col-span-7 space-y-3">
@@ -412,9 +513,20 @@ export const HomeScreen: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {recommendedTests.slice(0, 3).map(test => (
-              <TestCard key={test.id} test={test} onStart={() => startTest(test.id)} />
-            ))}
+            {recommendedTests.length > 0 ? (
+              recommendedTests.slice(0, 3).map(test => (
+                <TestCard key={test.id} test={test} onStart={() => startTest(test.id)} />
+              ))
+            ) : (
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-6 text-center space-y-1.5">
+                <p className="text-sm font-semibold text-slate-800">
+                  No tests published for {activeExamInfo.shortName} yet
+                </p>
+                <p className="text-xs text-slate-500">
+                  Tests added for {activeExamInfo.shortName} will appear here automatically.
+                </p>
+              </div>
+            )}
           </div>
 
           {latestTests.length > 0 && (
@@ -461,64 +573,101 @@ export const TestCard: React.FC<{ test: Test; onStart: () => void }> = ({ test, 
   const pastResult = results.find(r => r.testId === test.id);
   const activeAttempt = Object.values(attempts).find(a => a.testId === test.id && !a.isCompleted);
 
+  const categoryLabel = test.category === 'Full Test' ? 'Full Syllabus' : test.category;
+
   return (
-    <div className="bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl p-4 sm:p-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div className="min-w-0 space-y-1.5">
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span className="font-medium text-emerald-700">{test.category}</span>
-          <span aria-hidden="true">·</span>
-          <span>{test.difficulty}</span>
-          {test.isNew && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-semibold text-amber-700">New</span>
-            </>
+    <div className="bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl overflow-hidden transition-colors">
+      {test.bannerUrl && (
+        <div className={`relative h-20 w-full overflow-hidden ${getBannerPreset(test.bannerUrl).gradientClass}`}>
+          {isSafeImageBannerUrl(test.bannerUrl) && (
+            <img
+              src={test.bannerUrl}
+              alt={test.title}
+              className="w-full h-full object-cover"
+              onError={e => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent pointer-events-none" />
+          {(test.subject || test.chapter) && (
+            <span className="absolute bottom-2 left-4 text-[10px] font-semibold text-white bg-slate-950/60 backdrop-blur-xs px-2 py-0.5 rounded-md max-w-[calc(100%-2rem)] truncate">
+              {[test.subject, test.chapter].filter(Boolean).join(' · ')}
+            </span>
           )}
         </div>
+      )}
 
-        <h3 className="font-display text-base font-semibold text-slate-900 leading-snug">
-          {test.title}
-        </h3>
+      <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <span className="font-medium text-emerald-700">{categoryLabel}</span>
+            {test.subject && !test.bannerUrl && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-slate-700">{test.subject}</span>
+              </>
+            )}
+            {test.chapter && !test.bannerUrl && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-slate-600">{test.chapter}</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{test.difficulty}</span>
+            {test.isNew && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-amber-700">New</span>
+              </>
+            )}
+          </div>
 
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 tabular-nums">
-          <span>{test.totalQuestions} questions</span>
-          <span aria-hidden="true">·</span>
-          <span>{test.durationMinutes} min</span>
-          <span aria-hidden="true">·</span>
-          <span>{test.totalMarks} marks</span>
-          {pastResult ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-semibold text-slate-800">
-                Best {pastResult.score}/{pastResult.maxMarks} ({pastResult.percentage}%)
-              </span>
-            </>
-          ) : activeAttempt ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-semibold text-amber-700">In progress</span>
-            </>
-          ) : null}
+          <h3 className="font-display text-base font-semibold text-slate-900 leading-snug">
+            {test.title}
+          </h3>
+
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 tabular-nums">
+            <span>{test.totalQuestions} questions</span>
+            <span aria-hidden="true">·</span>
+            <span>{test.durationMinutes} min</span>
+            <span aria-hidden="true">·</span>
+            <span>{test.totalMarks} marks</span>
+            {pastResult ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-slate-800">
+                  Best {pastResult.score}/{pastResult.maxMarks} ({pastResult.percentage}%)
+                </span>
+              </>
+            ) : activeAttempt ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-amber-700">In progress</span>
+              </>
+            ) : null}
+          </div>
+
+          <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 pt-0.5 tabular-nums">
+            <Zap className="w-3 h-3 fill-amber-500 text-amber-500" />
+            <span>Up to {test.xpReward ?? 100} XP</span>
+          </div>
         </div>
 
-        <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 pt-0.5 tabular-nums">
-          <Zap className="w-3 h-3 fill-amber-500 text-amber-500" />
-          <span>Up to {test.xpReward ?? 100} XP</span>
-        </div>
+        <button
+          type="button"
+          onClick={onStart}
+          className={`px-4 py-2.5 text-xs font-semibold rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            activeAttempt
+              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              : 'bg-slate-900 hover:bg-emerald-600 text-white'
+          }`}
+        >
+          <span>{pastResult ? 'Retake' : activeAttempt ? 'Resume' : 'Start Test'}</span>
+          <Play className="w-3 h-3 fill-current" />
+        </button>
       </div>
-
-      <button
-        type="button"
-        onClick={onStart}
-        className={`px-4 py-2.5 text-xs font-semibold rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-          activeAttempt
-            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-            : 'bg-slate-900 hover:bg-emerald-600 text-white'
-        }`}
-      >
-        <span>{pastResult ? 'Retake' : activeAttempt ? 'Resume' : 'Start Test'}</span>
-        <Play className="w-3 h-3 fill-current" />
-      </button>
     </div>
   );
 };

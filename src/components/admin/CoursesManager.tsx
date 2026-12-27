@@ -11,6 +11,8 @@ import {
   QUICK_SUBJECT_SUGGESTIONS,
   toCourseSubjectId,
 } from '../../utils/courseMeta';
+import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerPicker } from './BannerPicker';
 import {
   Edit2,
   Eye,
@@ -28,6 +30,9 @@ interface CoursesManagerProps {
   courses: ManagedCourse[];
   tests: ManagedTest[];
   loading: boolean;
+  allowedExamIds?: ExamType[];
+  canDelete?: boolean;
+  isReadOnly?: boolean;
   onRefresh: () => Promise<void>;
   onOpenContentForCourse: (courseId: string) => void;
   onOpenPdfForCourse: (courseId: string) => void;
@@ -62,6 +67,7 @@ const DEFAULT_FORM = {
   enrollmentsEnabled: true,
   highlightsText:
     'Live interactive classes with chat, doubts & polls\nRecorded replays & chapter PDF notes\nFull-length CBT mock tests with rank analysis',
+  bannerUrl: '',
   isPublished: true,
 };
 
@@ -69,6 +75,9 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
   courses,
   tests,
   loading,
+  allowedExamIds,
+  canDelete = true,
+  isReadOnly = false,
   onRefresh,
   onOpenContentForCourse,
   onOpenPdfForCourse,
@@ -76,6 +85,12 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
   onToast,
   onConfirm,
 }) => {
+  const availableExams = useMemo(
+    () => (allowedExamIds && allowedExamIds.length > 0
+      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
+      : EXAMS_LIST),
+    [allowedExamIds]
+  );
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [pricingFilter, setPricingFilter] = useState<'all' | 'free' | 'paid'>('all');
@@ -111,7 +126,12 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
   const openCreate = () => {
     setEditing(null);
     setNewSubjectInput('');
-    setForm(DEFAULT_FORM);
+    const defaultExam = availableExams[0]?.id || 'jee-main';
+    setForm({
+      ...DEFAULT_FORM,
+      examIds: [defaultExam],
+      subjects: getDefaultSubjectsForExams([defaultExam]),
+    });
     setShowModal(true);
   };
 
@@ -135,6 +155,7 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
       couponDiscountPercent: course.couponDiscountPercent || 0,
       enrollmentsEnabled: course.enrollmentsEnabled !== false,
       highlightsText: (course.highlights || []).join('\n'),
+      bannerUrl: course.bannerUrl || '',
       isPublished: course.isPublished,
     });
     setShowModal(true);
@@ -211,6 +232,7 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
           couponDiscountPercent: form.isFree ? 0 : Number(form.couponDiscountPercent) || 0,
           enrollmentsEnabled: form.enrollmentsEnabled,
           highlights,
+          bannerUrl: form.bannerUrl,
           isPublished: form.isPublished,
         },
         editing?.id
@@ -246,6 +268,7 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
           couponDiscountPercent: course.couponDiscountPercent,
           enrollmentsEnabled: course.enrollmentsEnabled,
           highlights: course.highlights || [],
+          bannerUrl: course.bannerUrl || '',
           isPublished: !course.isPublished,
         },
         course.id
@@ -311,14 +334,16 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreate}
-          className="h-9 px-4 bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          New batch
-        </button>
+        {!isReadOnly && (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="h-9 px-4 bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New batch
+          </button>
+        )}
       </div>
 
       <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden">
@@ -374,11 +399,27 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
                   return (
                     <tr key={c.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-5">
-                        <div className="font-semibold text-slate-900 text-xs">
-                          {c.title}
-                        </div>
-                        <div className="text-[11px] text-slate-500 max-w-md truncate">
-                          {[c.batchTag, `${subjectCount} subjects`, c.teacherSubtitle, c.durationLabel].filter(Boolean).join(' · ') || c.description}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={`w-12 h-8 rounded-lg overflow-hidden shrink-0 border border-slate-200/80 ${getBannerPreset(c.bannerUrl).gradientClass}`}>
+                            {isSafeImageBannerUrl(c.bannerUrl) ? (
+                              <img
+                                src={c.bannerUrl}
+                                alt=""
+                                className="w-full h-full object-cover"
+                                onError={e => {
+                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                }}
+                              />
+                            ) : null}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 text-xs truncate">
+                              {c.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 max-w-md truncate">
+                              {[c.batchTag, `${subjectCount} subjects`, c.teacherSubtitle, c.durationLabel].filter(Boolean).join(' · ') || c.description}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-700 max-w-[200px]">
@@ -418,54 +459,62 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
                         )}
                       </td>
                       <td className="py-3 px-5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => onOpenContentForCourse(c.id)}
-                          className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-md cursor-pointer"
-                          title="Manage chapters, live classes, notes & resource folders"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenPdfForCourse(c.id)}
-                          className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-md ml-1 cursor-pointer"
-                          title="Import test PDF into this batch"
-                        >
-                          <FileUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenNewTestForCourse(c.id)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md ml-1 cursor-pointer"
-                          title="Add manual test to this batch"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => togglePublish(c)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md ml-1 cursor-pointer"
-                          title={c.isPublished ? 'Unpublish' : 'Publish'}
-                        >
-                          {c.isPublished ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEdit(c)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md ml-1 cursor-pointer"
-                          title="Edit batch & pricing"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(c)}
-                          className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md ml-1 cursor-pointer"
-                          title="Delete batch"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {isReadOnly ? (
+                          <span className="text-xs text-slate-400">View only</span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onOpenContentForCourse(c.id)}
+                              className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-md cursor-pointer"
+                              title="Manage chapters, live classes, notes & resource folders"
+                            >
+                              <FolderOpen className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenPdfForCourse(c.id)}
+                              className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-md ml-1 cursor-pointer"
+                              title="Import test PDF into this batch"
+                            >
+                              <FileUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenNewTestForCourse(c.id)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md ml-1 cursor-pointer"
+                              title="Add manual test to this batch"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => togglePublish(c)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md ml-1 cursor-pointer"
+                              title={c.isPublished ? 'Unpublish' : 'Publish'}
+                            >
+                              {c.isPublished ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(c)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md ml-1 cursor-pointer"
+                              title="Edit batch & pricing"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(c)}
+                                className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md ml-1 cursor-pointer"
+                                title="Delete batch"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
@@ -507,6 +556,12 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
                 />
               </div>
 
+              <BannerPicker
+                value={form.bannerUrl}
+                onChange={val => setForm(prev => ({ ...prev, bannerUrl: val }))}
+                label="Batch Banner"
+              />
+
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Batch type</label>
@@ -531,7 +586,7 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {EXAMS_LIST.map(ex => {
+                    {availableExams.map(ex => {
                       const active = form.examIds.includes(ex.id);
                       return (
                         <button
