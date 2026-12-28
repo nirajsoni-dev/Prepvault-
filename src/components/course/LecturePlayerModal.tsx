@@ -52,6 +52,7 @@ interface LecturePlayerModalProps {
   playlist: CourseItem[];
   chapterNotes: CourseItem[];
   isAdmin: boolean;
+  canEndLiveClasses?: boolean;
   isLocked?: boolean;
   priceLabel?: string;
   onBuyClick?: () => void;
@@ -84,6 +85,7 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
   playlist,
   chapterNotes,
   isAdmin,
+  canEndLiveClasses = false,
   isLocked = false,
   priceLabel,
   onBuyClick,
@@ -282,6 +284,10 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
   };
 
   const handleLiveStatusChange = async (next: 'live' | 'ended' | 'scheduled') => {
+    if (next === 'ended' && !canEndLiveClasses) {
+      setChatError('Only Admin or roles with "End live classes" permission can close this class.');
+      return;
+    }
     setUpdatingStatus(true);
     try {
       await adminSetLectureLiveStatus(courseId, lecture.id, next, lecture.title);
@@ -421,7 +427,7 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
                   <Radio className="w-3.5 h-3.5" />
                   <span>Go Live</span>
                 </button>
-              ) : (
+              ) : canEndLiveClasses ? (
                 <button
                   type="button"
                   disabled={updatingStatus}
@@ -431,6 +437,14 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
                   <Square className="w-3 h-3 fill-current" />
                   <span>End Live</span>
                 </button>
+              ) : (
+                <span
+                  className="h-9 px-3 bg-white/10 text-slate-300 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                  title="Only Admin or roles with End Live permission can close this class"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>Admin only to end</span>
+                </span>
               )}
             </>
           )}
@@ -487,6 +501,7 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
                 courseId={courseId}
                 lecture={lecture}
                 isAdmin={isAdmin}
+                canEndLiveClasses={canEndLiveClasses}
                 viewerName={viewerName}
                 onStatusChanged={onStatusChanged}
                 onWatchReplay={() => setPreferReplay(true)}

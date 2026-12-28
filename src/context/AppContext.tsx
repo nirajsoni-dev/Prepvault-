@@ -16,6 +16,8 @@ import {
   AdminRole,
   AdminScope,
   Announcement,
+  BlogPost,
+  HomeBanner,
   ManagedCourse,
   ManagedExamSchedule,
   ManagedQuestion,
@@ -85,6 +87,8 @@ import {
   fetchTestTabsConfig,
   syncUserLeaderboardEntry,
 } from '../firebase/adminService';
+import { fetchPublishedBlogPosts } from '../firebase/blogService';
+import { fetchActiveHomeBanners } from '../firebase/bannerService';
 import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
 import {
   generateAdminUserCode,
@@ -217,6 +221,11 @@ interface AppContextType {
   enrollments: CourseEnrollment[];
   weeklyTasks: WeeklyTask[];
   announcements: Announcement[];
+  homeBanners: HomeBanner[];
+  blogPosts: BlogPost[];
+  activeBlogPostId: string | null;
+  setActiveBlogPostId: (postId: string | null) => void;
+  openBlog: (postId?: string) => void;
   studentNotices: StudentNotice[];
   markStudentNoticeAsRead: (noticeId: string) => void;
   cloudExamSchedules: Record<string, ManagedExamSchedule>;
@@ -375,6 +384,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return [];
   });
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [homeBanners, setHomeBanners] = useState<HomeBanner[]>([]);
+  const [blogPosts, setBlogPosts] = useState<BlogPost[]>([]);
+  const [activeBlogPostId, setActiveBlogPostId] = useState<string | null>(null);
   const [studentNotices, setStudentNotices] = useState<StudentNotice[]>([]);
   const [xpLevels, setXpLevels] = useState<XpLevel[]>(DEFAULT_XP_LEVELS);
   const [cloudExamSchedules, setCloudExamSchedules] = useState<Record<string, ManagedExamSchedule>>({});
@@ -491,32 +503,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const refreshCloudCatalog = async () => {
     try {
+      // Wave 1: essential front-page data first so cold WebChannel streams open cleanly
       const [
-        cloudTests,
         cloudCourses,
-        cloudTopics,
         cloudSchedules,
         cloudAnnouncements,
-        cloudXpLevels,
-        cloudSubjects,
-        cloudPyqs,
         cloudTestTabs,
+        cloudHomeBanners,
       ] = await Promise.all([
-        fetchPublishedTests(50),
         fetchPublishedCourses(50),
-        fetchActiveTopics(100),
         fetchActiveExamSchedules(),
         fetchActiveAnnouncements(10),
-        fetchActiveXpLevels(100),
-        fetchActiveTestSubjects(120),
-        fetchActivePyqs(undefined, 300),
         fetchTestTabsConfig(),
+        fetchActiveHomeBanners(24),
       ]);
 
       setCourses(cloudCourses);
-      setTestSubjects(cloudSubjects);
       setTestTabsConfig(cloudTestTabs);
+      setHomeBanners(cloudHomeBanners);
+      if (cloudSchedules.length > 0) {
+        const schedMap: Record<string, ManagedExamSchedule> = {};
+        cloudSchedules.forEach(s => {
+          schedMap[s.examId] = s;
+        });
+        setCloudExamSchedules(schedMap);
+      }
+      setAnnouncements(cloudAnnouncements);
+
+      // Wave 2: secondary catalog data after connection is warm
+      const [
+        cloudTests,
+        cloudTopics,
+        cloudXpLevels,
+        cloudSubjects,
+        cloudPyqs,
+        cloudBlogPosts,
+      ] = await Promise.all([
+        fetchPublishedTests(50),
+        fetchActiveTopics(100),
+        fetchActiveXpLevels(100),
+        fetchActiveTestSubjects(120),
+        fetchActivePyqs(undefined, 300),
+        fetchPublishedBlogPosts(24),
+      ]);
+
+      setTestSubjects(cloudSubjects);
       setPyqs(cloudPyqs);
+      setBlogPosts(cloudBlogPosts);
       if (cloudXpLevels.length > 0) {
         setXpLevels(cloudXpLevels);
       }
@@ -566,27 +599,48 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         });
         setTopics(Array.from(topicMap.values()));
       }
-
-      if (cloudSchedules.length > 0) {
-        const schedMap: Record<string, ManagedExamSchedule> = {};
-        cloudSchedules.forEach(s => {
-          schedMap[s.examId] = s;
-        });
-        setCloudExamSchedules(schedMap);
-      }
-
-      setAnnouncements(cloudAnnouncements);
     } catch (err) {
       console.debug('Cloud catalog refresh error:', err);
     }
   };
 
-  // Load published cloud catalog once on mount
+  const openBlog = (postId?: string) => {
+    const cleanId = postId && /^[a-zA-Z0-9_-]+$/.test(postId) ? postId : null;
+    setActiveBlogPostId(cleanId);
+    setCurrentScreen('blog');
+    window.history.replaceState(
+      null,
+      '',
+      cleanId ? `${window.location.pathname}#blog/${cleanId}` : `${window.location.pathname}#blog`
+    );
+  };
+
+  // Load published cloud catalog once on mount & handle #admin / #blog deep links + online recovery
   useEffect(() => {
     refreshCloudCatalog();
-    if (window.location.hash === '#admin' || window.location.search.includes('admin=1')) {
-      setCurrentScreen('admin');
-    }
+    const applyHashRoute = () => {
+      const hash = window.location.hash || '';
+      if (hash === '#admin' || window.location.search.includes('admin=1')) {
+        setCurrentScreen('admin');
+      } else if (hash === '#blog') {
+        setActiveBlogPostId(null);
+        setCurrentScreen('blog');
+      } else if (hash.startsWith('#blog/')) {
+        const rawId = hash.slice(6).trim();
+        setActiveBlogPostId(/^[a-zA-Z0-9_-]+$/.test(rawId) ? rawId : null);
+        setCurrentScreen('blog');
+      }
+    };
+    const handleOnline = () => {
+      refreshCloudCatalog();
+    };
+    applyHashRoute();
+    window.addEventListener('hashchange', applyHashRoute);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('hashchange', applyHashRoute);
+      window.removeEventListener('online', handleOnline);
+    };
   }, []);
 
   // Listen to Firebase Auth state
@@ -2066,6 +2120,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         enrollments,
         weeklyTasks,
         announcements,
+        homeBanners,
+        blogPosts,
+        activeBlogPostId,
+        setActiveBlogPostId,
+        openBlog,
         studentNotices,
         markStudentNoticeAsRead,
         cloudExamSchedules,

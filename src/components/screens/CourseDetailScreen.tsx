@@ -15,6 +15,7 @@ import {
 } from '../../utils/courseMeta';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
 import { getBatchDisplayCode } from '../../utils/identifiers';
+import { getRoleDefinition } from '../../utils/rbac';
 import { formatScheduledDate, getSafeVideoEmbed } from '../../utils/lectureVideo';
 import { LecturePlayerModal } from '../course/LecturePlayerModal';
 import { CheckoutConfirmPayload, CourseCheckoutModal } from '../course/CourseCheckoutModal';
@@ -80,9 +81,13 @@ export const CourseDetailScreen: React.FC = () => {
     results,
     attempts,
     isAdmin,
+    adminScope,
     currentUser,
     enrollInCourse,
   } = useApp();
+  const canEndLiveClasses = isAdmin
+    ? getRoleDefinition(adminScope.role, adminScope.customRole).canEndLiveClasses
+    : false;
 
   const [selectedSection, setSelectedSection] = useState<CourseSectionId | null>(null);
   const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
@@ -1733,6 +1738,7 @@ export const CourseDetailScreen: React.FC = () => {
           playlist={activePlayerPlaylist}
           chapterNotes={activePlayerNotes}
           isAdmin={isAdmin}
+          canEndLiveClasses={canEndLiveClasses}
           isLocked={!hasFullAccess && !activePlayerLecture.isFreePreview}
           priceLabel={isCourseFree ? 'Free' : `₹${course.price.toLocaleString('en-IN')}`}
           onBuyClick={() => setShowCheckout(true)}

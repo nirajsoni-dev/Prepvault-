@@ -90,7 +90,10 @@ interface CustomRoleFormState {
   canManageSchedules: boolean;
   canManageAnnouncements: boolean;
   canHostLive: boolean;
+  canEndLiveClasses: boolean;
   canManageTeachers: boolean;
+  canManageBlogs: boolean;
+  canManageBanners: boolean;
   isReadOnly: boolean;
 }
 
@@ -120,7 +123,10 @@ const EMPTY_CUSTOM_ROLE: CustomRoleFormState = {
   canManageSchedules: false,
   canManageAnnouncements: false,
   canHostLive: false,
+  canEndLiveClasses: false,
   canManageTeachers: false,
+  canManageBlogs: false,
+  canManageBanners: false,
   isReadOnly: false,
 };
 
@@ -427,7 +433,10 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
       canManageSchedules: Boolean(cr.canManageSchedules),
       canManageAnnouncements: Boolean(cr.canManageAnnouncements),
       canHostLive: Boolean(cr.canHostLive),
+      canEndLiveClasses: Boolean(cr.canEndLiveClasses),
       canManageTeachers: Boolean(cr.canManageTeachers),
+      canManageBlogs: Boolean(cr.canManageBlogs),
+      canManageBanners: Boolean(cr.canManageBanners),
       isReadOnly: Boolean(cr.isReadOnly),
     });
     setShowCustomModal(true);
@@ -461,7 +470,10 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
           canManageSchedules: customForm.isReadOnly ? false : customForm.canManageSchedules,
           canManageAnnouncements: customForm.isReadOnly ? false : customForm.canManageAnnouncements,
           canHostLive: customForm.isReadOnly ? false : customForm.canHostLive,
+          canEndLiveClasses: customForm.isReadOnly ? false : customForm.canEndLiveClasses,
           canManageTeachers: customForm.isReadOnly ? false : customForm.canManageTeachers,
+          canManageBlogs: customForm.isReadOnly ? false : customForm.canManageBlogs,
+          canManageBanners: customForm.isReadOnly ? false : customForm.canManageBanners,
           isReadOnly: customForm.isReadOnly,
         },
         editingCustomRoleId || undefined
@@ -1918,12 +1930,15 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
                         { key: 'canEditContent', label: 'Create & edit tests, batches, PYQs & subjects' },
                         { key: 'canDeleteContent', label: 'Delete tests, batches & PYQs' },
                         { key: 'canHostLive', label: 'Host live classes & classroom polls' },
+                        { key: 'canEndLiveClasses', label: 'End / close live classes' },
                         { key: 'canManageTeachers', label: 'Manage batch teachers & faculty section' },
                         { key: 'canManageOrders', label: 'Approve / revoke orders & payments' },
                         { key: 'canManageStudents', label: 'View student directory & stats' },
                         { key: 'canManageXpLevels', label: 'Manage XP Hub levels & batch leagues' },
                         { key: 'canManageSchedules', label: 'Edit exam countdown schedules' },
                         { key: 'canManageAnnouncements', label: 'Publish notices & announcements' },
+                        { key: 'canManageBanners', label: 'Manage front-page slider banners' },
+                        { key: 'canManageBlogs', label: 'Create, edit & publish blog posts' },
                       ].map(item => (
                         <label
                           key={item.key}

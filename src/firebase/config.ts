@@ -12,13 +12,43 @@ import {
   updateProfile,
   type ConfirmationResult,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  enableNetwork,
+  doc,
+  getDocFromServer,
+  type Firestore,
+  type FirestoreSettings,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-// CRITICAL: The app will break without this line
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// CRITICAL: The app will break without explicitly passing firestoreDatabaseId.
+// Force plain XHR long-polling (with Fetch streams disabled) in browser environments so
+// proxied/iframe/mobile networks do not stall for 10s on buffered streaming responses.
+const browserFirestoreSettings: FirestoreSettings & { useFetchStreams?: boolean } = {
+  experimentalForceLongPolling: true,
+  experimentalLongPollingOptions: { timeoutSeconds: 15 },
+  useFetchStreams: false,
+};
+
+let firestoreInstance: Firestore;
+if (typeof window !== 'undefined') {
+  try {
+    firestoreInstance = initializeFirestore(
+      app,
+      browserFirestoreSettings,
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+} else {
+  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+export const db = firestoreInstance;
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -70,20 +100,69 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 }
 
 // CRITICAL CONSTRAINT: Test connection to Firestore on initial boot
-export async function testConnection() {
+let connectionCheckInFlight = false;
+let onlineListenerBound = false;
+
+function ensureOnlineRecoveryListener() {
+  if (onlineListenerBound || typeof window === 'undefined') return;
+  onlineListenerBound = true;
+  window.addEventListener('online', () => {
+    void enableNetwork(db).catch(() => {});
+    void testConnection(true);
+  });
+}
+
+export async function testConnection(isRetry = false) {
+  if (!firebaseConfig.projectId || !firebaseConfig.firestoreDatabaseId) {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
+  ensureOnlineRecoveryListener();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    console.warn('Device appears offline. Firestore will reconnect automatically when internet returns.');
+    return;
+  }
+  if (connectionCheckInFlight) return;
+  connectionCheckInFlight = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     console.log('Firebase connection successfully verified');
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const msg = error instanceof Error ? error.message : String(error);
+    const code = (error as { code?: string })?.code;
+    const isTransientOffline =
+      code === 'unavailable' ||
+      msg.includes('the client is offline') ||
+      msg.includes("Backend didn't respond");
+    if (isTransientOffline && !isRetry && typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        void enableNetwork(db).catch(() => {});
+        void testConnection(true);
+      }, 2500);
+      return;
+    }
+    if (isTransientOffline) {
+      console.warn(
+        'Firestore backend is temporarily unreachable; operating offline until connection returns.'
+      );
+    } else if (code === 'not-found') {
+      console.log('Firebase connection successfully verified');
     } else {
       console.debug('Firestore connection check completed:', error);
     }
+  } finally {
+    connectionCheckInFlight = false;
   }
 }
 
-testConnection();
+if (typeof window !== 'undefined') {
+  ensureOnlineRecoveryListener();
+  window.setTimeout(() => {
+    void testConnection();
+  }, 1500);
+} else {
+  void testConnection();
+}
 
 export {
   signInWithPopup,

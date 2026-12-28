@@ -590,7 +590,10 @@
         "canManageSchedules": { "type": "boolean" },
         "canManageAnnouncements": { "type": "boolean" },
         "canHostLive": { "type": "boolean" },
+        "canEndLiveClasses": { "type": "boolean" },
         "canManageTeachers": { "type": "boolean" },
+        "canManageBlogs": { "type": "boolean" },
+        "canManageBanners": { "type": "boolean" },
         "isReadOnly": { "type": "boolean" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -696,6 +699,56 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "staffCode", "category", "name", "email", "phoneNumber", "isActive", "addedBy", "createdAt", "updatedAt"]
+    },
+    "BlogPost": {
+      "title": "Blog Post",
+      "description": "Informational blog post rendered with a single uniform editorial template across the blog site",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 4, "maxLength": 140 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "category": { "type": "string", "enum": ["Exam Updates", "Study Strategy", "Notifications", "Guides", "Results", "General"] },
+        "targetExam": { "type": "string", "enum": ["all", "jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "coverBanner": { "type": "string", "maxLength": 500 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "readMinutes": { "type": "number" },
+        "highlights": { "type": "array", "description": "Bounded list (up to 5) of key takeaways shown in the uniform post template" },
+        "body": { "type": "string", "minLength": 10, "maxLength": 20000 },
+        "importantDate": { "type": "string", "maxLength": 60 },
+        "referenceLabel": { "type": "string", "maxLength": 100 },
+        "referenceUrl": { "type": "string", "maxLength": 500 },
+        "tags": { "type": "array", "description": "Bounded list (up to 6) of short labels" },
+        "isPublished": { "type": "boolean" },
+        "isPinned": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "title", "subtitle", "category", "targetExam", "coverBanner", "authorName", "readMinutes", "highlights", "body", "tags", "isPublished", "isPinned", "createdBy", "createdAt", "updatedAt"]
+    },
+    "HomeBanner": {
+      "title": "Home Banner",
+      "description": "Front-page rectangular slider banner (1 to 6 active banners) linking optionally to a course or blog post",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "subtitle": { "type": "string", "maxLength": 180 },
+        "bannerMedia": { "type": "string", "maxLength": 500 },
+        "ctaLabel": { "type": "string", "maxLength": 32 },
+        "linkType": { "type": "string", "enum": ["none", "course", "blog"] },
+        "linkTargetId": { "type": "string", "maxLength": 128 },
+        "linkTargetTitle": { "type": "string", "maxLength": 140 },
+        "targetExam": { "type": "string", "enum": ["all", "jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
+        "orderIndex": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "subtitle", "bannerMedia", "ctaLabel", "linkType", "linkTargetId", "targetExam", "orderIndex", "isActive", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -834,6 +887,14 @@
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/TestTabsConfig" },
       "description": "Admin-managed app configuration such as student Test section tabs (Mock Full Syllabus, Part Test, Subject Wise, Chapter Wise)"
+    },
+    "/blogPosts/{postId}": {
+      "schema": { "$ref": "#/entities/BlogPost" },
+      "description": "Admin-published informational blog posts rendered using a single uniform editorial template"
+    },
+    "/homeBanners/{bannerId}": {
+      "schema": { "$ref": "#/entities/HomeBanner" },
+      "description": "Front-page rectangular slider banners linking to a course or blog post"
     }
   }
 }

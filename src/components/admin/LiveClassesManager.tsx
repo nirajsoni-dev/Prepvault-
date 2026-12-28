@@ -37,6 +37,7 @@ import {
 
 interface LiveClassesManagerProps {
   courses: ManagedCourse[];
+  canEndLiveClasses?: boolean;
   onToast: (msg: string, type?: 'success' | 'error') => void;
   onOpenCourseContent: (courseId: string) => void;
   onLiveCountChange?: (liveCount: number) => void;
@@ -46,6 +47,7 @@ type LiveRow = { item: CourseItem; course: ManagedCourse; chapterTitle: string }
 
 export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
   courses,
+  canEndLiveClasses = false,
   onToast,
   onOpenCourseContent,
   onLiveCountChange,
@@ -499,15 +501,25 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
                       Go Live
                     </button>
                   ) : isLiveNow ? (
-                    <button
-                      type="button"
-                      disabled={busyId === row.item.id}
-                      onClick={() => handleStatusChange(row, 'ended')}
-                      className="h-9 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <Square className="w-3 h-3 fill-current" />
-                      End Live
-                    </button>
+                    canEndLiveClasses ? (
+                      <button
+                        type="button"
+                        disabled={busyId === row.item.id}
+                        onClick={() => handleStatusChange(row, 'ended')}
+                        className="h-9 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Square className="w-3 h-3 fill-current" />
+                        End Live
+                      </button>
+                    ) : (
+                      <span
+                        className="h-9 px-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 text-[11px] font-medium inline-flex items-center gap-1.5"
+                        title="Only Admin or roles with End Live permission can close this class"
+                      >
+                        <Lock className="w-3 h-3" />
+                        Admin only to end
+                      </span>
+                    )
                   ) : null}
 
                   <button
@@ -823,6 +835,7 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
           playlist={[hostingRow.item]}
           chapterNotes={[]}
           isAdmin
+          canEndLiveClasses={canEndLiveClasses}
           viewerName={hostingRow.item.teacherName || auth.currentUser?.displayName || 'Teacher'}
           watchedIds={[]}
           onToggleWatched={() => {}}

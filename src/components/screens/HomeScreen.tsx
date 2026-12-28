@@ -4,6 +4,7 @@ import { Logo } from '../common/Logo';
 import { EXAMS_LIST } from '../../data/mockData';
 import { BatchNotice, SubjectType, Test } from '../../types';
 import { fetchBatchNotices } from '../../firebase/adminService';
+import { formatBlogDate } from '../../firebase/blogService';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
 import {
   Archive,
@@ -18,6 +19,7 @@ import {
   BrainCircuit,
   ArrowRight,
   Mail,
+  Newspaper,
   Trophy,
   Flame,
   BarChart3,
@@ -31,6 +33,7 @@ import { StreakSystemModal } from '../modals/StreakSystemModal';
 import { DailyStreakChallengesCard } from '../home/DailyStreakChallengesCard';
 import { WeeklyGoalsPlanner } from '../home/WeeklyGoalsPlanner';
 import { StreakRewardsModal } from '../modals/StreakRewardsModal';
+import { HomeBannerSlider } from '../home/HomeBannerSlider';
 
 export const HomeScreen: React.FC = () => {
   const {
@@ -45,6 +48,10 @@ export const HomeScreen: React.FC = () => {
     setCurrentScreen,
     startPracticeTopic,
     announcements,
+    homeBanners,
+    blogPosts,
+    openBlog,
+    openCourseDetail,
     studentNotices,
     markStudentNoticeAsRead,
     enrollments,
@@ -89,6 +96,13 @@ export const HomeScreen: React.FC = () => {
   const visibleBatchNotices = batchFeed.filter(n => !dismissedAnnIds.includes(n.id));
   const visibleAnnouncements = announcements.filter(
     a => a.isActive && !dismissedAnnIds.includes(a.id) && (a.targetExam === 'all' || a.targetExam === selectedExam)
+  );
+  const visibleHomeBanners = useMemo(
+    () =>
+      homeBanners
+        .filter(b => b.isActive && (b.targetExam === 'all' || b.targetExam === selectedExam))
+        .slice(0, 6),
+    [homeBanners, selectedExam]
   );
 
   const [showExamModal, setShowExamModal] = useState(false);
@@ -206,6 +220,15 @@ export const HomeScreen: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {/* Rectangular Front-Page Slider (1–6 Admin-Managed Banners) */}
+      {visibleHomeBanners.length > 0 && (
+        <HomeBannerSlider
+          banners={visibleHomeBanners}
+          onOpenCourse={openCourseDetail}
+          onOpenBlog={postId => openBlog(postId)}
+        />
+      )}
 
       {/* Direct Personal Notices (Strictly private to this student) */}
       {unreadPersonalNotices.slice(0, 2).map(n => (
@@ -546,6 +569,72 @@ export const HomeScreen: React.FC = () => {
           <DailyStreakChallengesCard />
         </section>
       </div>
+
+      {/* Latest Information & Blog Preview */}
+      {blogPosts.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Newspaper className="w-4 h-4 text-emerald-600" />
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Information &amp; Blog
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => openBlog()}
+              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              Open Blog
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {blogPosts.slice(0, 3).map(post => {
+              const preset = getBannerPreset(post.coverBanner);
+              const safeImg = isSafeImageBannerUrl(post.coverBanner);
+              return (
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => openBlog(post.id)}
+                  className="bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl overflow-hidden text-left flex flex-col transition-colors group cursor-pointer"
+                >
+                  <div className={`relative aspect-[16/9] w-full overflow-hidden ${preset.gradientClass}`}>
+                    {safeImg && (
+                      <img
+                        src={post.coverBanner}
+                        alt={post.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                        onError={e => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    )}
+                  </div>
+                  <div className="p-4 flex-1 flex flex-col gap-1.5">
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1.5 truncate">
+                      <span className="font-semibold text-emerald-700">{post.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{formatBlogDate(post.updatedAt || post.createdAt)}</span>
+                    </div>
+                    <h3 className="font-display text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition-colors leading-snug line-clamp-2">
+                      {post.title}
+                    </h3>
+                    {post.subtitle && (
+                      <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
+                        {post.subtitle}
+                      </p>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Modals */}
       {showExamModal && (

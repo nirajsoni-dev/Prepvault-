@@ -31,7 +31,10 @@ export interface RoleDefinition {
   canManageAnnouncements: boolean;
   canEditContent: boolean;
   canHostLive: boolean;
+  canEndLiveClasses: boolean;
   canManageTeachers: boolean;
+  canManageBlogs: boolean;
+  canManageBanners: boolean;
   isReadOnly: boolean;
 }
 
@@ -61,6 +64,8 @@ export const ADMIN_TAB_OPTIONS: { id: AdminTab; label: string; hint: string }[] 
   { id: 'students', label: 'Students', hint: 'Student directory & stats' },
   { id: 'schedules', label: 'Exam Schedules', hint: 'Countdowns & prep dates' },
   { id: 'announcements', label: 'Announcements', hint: 'Public, batch & direct notices' },
+  { id: 'banners', label: 'Home Banners', hint: 'Front slider banners (1-6) with links' },
+  { id: 'blogs', label: 'Blog Posts', hint: 'Uniform informational blog articles' },
   { id: 'xp_levels', label: 'XP Hub Levels', hint: 'Exam ladders, leaderboards & leagues' },
   { id: 'access', label: 'Team, Roles & Logs', hint: 'Teachers, staff, custom roles & audit log' },
 ];
@@ -78,7 +83,7 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     allowedTabs: [
       'overview', 'live_classes', 'courses', 'course_content', 'tests',
       'pdf_import', 'questions', 'topics', 'pyqs', 'orders', 'students',
-      'schedules', 'announcements', 'xp_levels', 'access',
+      'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'access',
     ],
     canDeleteContent: true,
     canManageRoles: true,
@@ -89,7 +94,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: true,
     canEditContent: true,
     canHostLive: true,
+    canEndLiveClasses: true,
     canManageTeachers: true,
+    canManageBlogs: true,
+    canManageBanners: true,
     isReadOnly: false,
   },
   admin: {
@@ -104,7 +112,7 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     allowedTabs: [
       'overview', 'live_classes', 'courses', 'course_content', 'tests',
       'pdf_import', 'questions', 'topics', 'pyqs', 'orders', 'students',
-      'schedules', 'announcements', 'xp_levels', 'access',
+      'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'access',
     ],
     canDeleteContent: true,
     canManageRoles: false,
@@ -115,7 +123,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: true,
     canEditContent: true,
     canHostLive: true,
+    canEndLiveClasses: true,
     canManageTeachers: true,
+    canManageBlogs: true,
+    canManageBanners: true,
     isReadOnly: false,
   },
   exam_admin: {
@@ -129,7 +140,7 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     supportsOptionalExamScope: false,
     allowedTabs: [
       'overview', 'live_classes', 'courses', 'course_content', 'tests',
-      'pdf_import', 'questions', 'topics', 'pyqs', 'schedules', 'announcements', 'xp_levels',
+      'pdf_import', 'questions', 'topics', 'pyqs', 'schedules', 'announcements', 'banners', 'blogs', 'xp_levels',
     ],
     canDeleteContent: true,
     canManageRoles: false,
@@ -140,7 +151,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: true,
     canEditContent: true,
     canHostLive: true,
+    canEndLiveClasses: true,
     canManageTeachers: true,
+    canManageBlogs: true,
+    canManageBanners: true,
     isReadOnly: false,
   },
   exam_editor: {
@@ -165,7 +179,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: false,
     canEditContent: true,
     canHostLive: false,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: false,
+    canManageBanners: false,
     isReadOnly: false,
   },
   live_host: {
@@ -187,7 +204,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: false,
     canEditContent: true,
     canHostLive: true,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: false,
+    canManageBanners: false,
     isReadOnly: false,
   },
   test_manager: {
@@ -209,7 +229,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: false,
     canEditContent: true,
     canHostLive: false,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: false,
+    canManageBanners: false,
     isReadOnly: false,
   },
   editor: {
@@ -217,13 +240,13 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     label: 'Content Editor (Global)',
     shortLabel: 'Editor',
     group: 'specialized',
-    description: 'Create and edit batches, course content, tests, questions, topics, and PYQs across all exams. Cannot delete.',
+    description: 'Create and edit batches, course content, tests, questions, topics, PYQs, home banners, and blog posts across all exams. Cannot delete.',
     badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200',
     requiresExamScope: false,
     supportsOptionalExamScope: true,
     allowedTabs: [
       'overview', 'courses', 'course_content', 'tests',
-      'pdf_import', 'questions', 'topics', 'pyqs',
+      'pdf_import', 'questions', 'topics', 'pyqs', 'banners', 'blogs',
     ],
     canDeleteContent: false,
     canManageRoles: false,
@@ -234,7 +257,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: false,
     canEditContent: true,
     canHostLive: false,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: true,
+    canManageBanners: true,
     isReadOnly: false,
   },
   finance_manager: {
@@ -256,7 +282,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: false,
     canEditContent: false,
     canHostLive: false,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: false,
+    canManageBanners: false,
     isReadOnly: false,
   },
   community_manager: {
@@ -268,7 +297,7 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     badgeClass: 'bg-orange-50 text-orange-700 border-orange-200',
     requiresExamScope: false,
     supportsOptionalExamScope: true,
-    allowedTabs: ['overview', 'announcements', 'schedules', 'xp_levels'],
+    allowedTabs: ['overview', 'announcements', 'banners', 'blogs', 'schedules', 'xp_levels'],
     canDeleteContent: true,
     canManageRoles: false,
     canManageOrders: false,
@@ -278,7 +307,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: true,
     canEditContent: false,
     canHostLive: false,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: true,
+    canManageBanners: true,
     isReadOnly: false,
   },
   support_agent: {
@@ -300,7 +332,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: true,
     canEditContent: false,
     canHostLive: false,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: false,
+    canManageBanners: false,
     isReadOnly: false,
   },
   analyst: {
@@ -322,7 +357,10 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     canManageAnnouncements: false,
     canEditContent: false,
     canHostLive: false,
+    canEndLiveClasses: false,
     canManageTeachers: false,
+    canManageBlogs: false,
+    canManageBanners: false,
     isReadOnly: true,
   },
 };
@@ -365,9 +403,21 @@ export const DEFAULT_ADMIN_SCOPE: AdminScope = {
 export function customRoleToRoleDefinition(custom: CustomRoleDefinition): RoleDefinition {
   const accentStyle = ROLE_ACCENT_STYLES[custom.accent] || ROLE_ACCENT_STYLES.slate;
   const canManageTeachers = Boolean(custom.canManageTeachers) && !custom.isReadOnly;
+  const canEndLiveClasses = Boolean(custom.canEndLiveClasses) && !custom.isReadOnly;
+  const canManageBlogs = Boolean(custom.canManageBlogs) && !custom.isReadOnly;
+  const canManageBanners = Boolean(custom.canManageBanners) && !custom.isReadOnly;
   const baseTabs: AdminTab[] = custom.allowedTabs.length > 0 ? [...custom.allowedTabs] : ['overview'];
   if (canManageTeachers && !baseTabs.includes('courses')) {
     baseTabs.push('courses');
+  }
+  if (canEndLiveClasses && !baseTabs.includes('live_classes')) {
+    baseTabs.push('live_classes');
+  }
+  if (canManageBlogs && !baseTabs.includes('blogs')) {
+    baseTabs.push('blogs');
+  }
+  if (canManageBanners && !baseTabs.includes('banners')) {
+    baseTabs.push('banners');
   }
   return {
     id: 'custom',
@@ -388,7 +438,10 @@ export function customRoleToRoleDefinition(custom: CustomRoleDefinition): RoleDe
     canManageAnnouncements: Boolean(custom.canManageAnnouncements) && !custom.isReadOnly,
     canEditContent: Boolean(custom.canEditContent) && !custom.isReadOnly,
     canHostLive: Boolean(custom.canHostLive) && !custom.isReadOnly,
+    canEndLiveClasses,
     canManageTeachers,
+    canManageBlogs,
+    canManageBanners,
     isReadOnly: Boolean(custom.isReadOnly),
   };
 }

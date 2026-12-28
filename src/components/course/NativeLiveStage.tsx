@@ -33,6 +33,7 @@ import {
   FlipHorizontal2,
   Highlighter,
   ImageDown,
+  Lock,
   Maximize,
   Megaphone,
   Mic,
@@ -59,6 +60,7 @@ interface NativeLiveStageProps {
   courseId: string;
   lecture: CourseItem;
   isAdmin: boolean;
+  canEndLiveClasses?: boolean;
   viewerName: string;
   onStatusChanged?: () => void;
   onWatchReplay?: () => void;
@@ -121,6 +123,7 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
   courseId,
   lecture,
   isAdmin,
+  canEndLiveClasses = false,
   viewerName,
   onStatusChanged,
   onWatchReplay,
@@ -624,6 +627,10 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
 
   // Host: End Live Broadcast
   const handleEndBroadcast = async () => {
+    if (!canEndLiveClasses) {
+      setStageError('Only Admin or roles with "End live classes" permission can close this class.');
+      return;
+    }
     if (ending) return;
     setEnding(true);
     setConfirmEnd(false);
@@ -1571,6 +1578,14 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
                 <Radio className="w-3.5 h-3.5" />
                 <span>{starting ? 'Starting...' : 'Go Live Now'}</span>
               </button>
+            ) : !canEndLiveClasses ? (
+              <span
+                className="h-9 px-3 rounded-xl bg-white/10 text-slate-300 text-[11px] font-medium inline-flex items-center gap-1.5"
+                title="Only Admin or roles with End Live permission can close this class"
+              >
+                <Lock className="w-3 h-3" />
+                <span>Admin only to end</span>
+              </span>
             ) : !confirmEnd ? (
               <button
                 type="button"

@@ -23,6 +23,7 @@ import { ResultScreen } from './components/screens/ResultScreen';
 import { SolutionsScreen } from './components/screens/SolutionsScreen';
 import { LeaderboardScreen } from './components/screens/LeaderboardScreen';
 import { GmailScreen } from './components/screens/GmailScreen';
+import { BlogScreen } from './components/screens/BlogScreen';
 import { AdminPanel } from './components/admin/AdminPanel';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { RewardCelebrationModal } from './components/common/RewardCelebrationModal';
@@ -144,7 +145,16 @@ const MainScreenDispatcher: React.FC = () => {
     );
   }
 
-  // 12. Full-Width Admin Console (outside mobile phone shell)
+  // 12. Dedicated Uniform Blog Site (accessible signed-in or signed-out)
+  if (currentScreen === 'blog') {
+    return (
+      <ErrorBoundary fallbackTitle="Blog Error">
+        <BlogScreen />
+      </ErrorBoundary>
+    );
+  }
+
+  // 13. Full-Width Admin Console (outside mobile phone shell)
   if (currentScreen === 'admin') {
     return (
       <ErrorBoundary fallbackTitle="Admin Console Error">

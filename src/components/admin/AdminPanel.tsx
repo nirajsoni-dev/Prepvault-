@@ -5,8 +5,10 @@ import {
   AdminUser,
   Announcement,
   AuditLog,
+  BlogPost,
   CustomRoleDefinition,
   EnrollmentOrder,
+  HomeBanner,
   ManagedCourse,
   ManagedExamSchedule,
   ManagedSubject,
@@ -46,7 +48,10 @@ import {
   adminSeedStarterXpLevels,
   BOOTSTRAPPED_ADMIN_EMAIL,
   fetchCustomRoles,
+  fetchPublishedCourses,
 } from '../../firebase/adminService';
+import { adminFetchAllBlogPosts, fetchPublishedBlogPosts } from '../../firebase/blogService';
+import { adminFetchAllHomeBanners } from '../../firebase/bannerService';
 import { auth } from '../../firebase/config';
 import { AdminOverview } from './AdminOverview';
 import { LiveClassesManager } from './LiveClassesManager';
@@ -61,6 +66,8 @@ import { TopicsManager } from './TopicsManager';
 import { PyqManager } from './PyqManager';
 import { SchedulesManager } from './SchedulesManager';
 import { AnnouncementsManager } from './AnnouncementsManager';
+import { HomeBannersManager } from './HomeBannersManager';
+import { BlogsManager } from './BlogsManager';
 import { XpLevelsManager } from './XpLevelsManager';
 import { AccessAndLogsManager } from './AccessAndLogsManager';
 import {
@@ -72,10 +79,12 @@ import {
   FileUp,
   FolderOpen,
   GraduationCap,
+  Images,
   LayoutDashboard,
   ListChecks,
   Megaphone,
   Menu,
+  Newspaper,
   Radio,
   Receipt,
   RefreshCw,
@@ -122,6 +131,8 @@ const NAV_GROUPS: {
     items: [
       { id: 'schedules', label: 'Exam Schedules', icon: Calendar },
       { id: 'announcements', label: 'Announcements', icon: Megaphone },
+      { id: 'banners', label: 'Home Banners', icon: Images },
+      { id: 'blogs', label: 'Blog Posts', icon: Newspaper },
       { id: 'xp_levels', label: 'XP Hub Levels', icon: Trophy },
       { id: 'access', label: 'Team, Roles & Logs', icon: Shield },
     ],
@@ -139,6 +150,7 @@ export const AdminPanel: React.FC = () => {
     signInWithGoogle,
     firebaseAuthError,
     setCurrentScreen,
+    openBlog,
     refreshCloudCatalog,
   } = useApp();
 
@@ -189,6 +201,8 @@ export const AdminPanel: React.FC = () => {
   const [pyqs, setPyqs] = useState<PyqQuestion[]>([]);
   const [schedules, setSchedules] = useState<ManagedExamSchedule[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [homeBanners, setHomeBanners] = useState<HomeBanner[]>([]);
+  const [blogPosts, setBlogPosts] = useState<BlogPost[]>([]);
   const [xpLevels, setXpLevels] = useState<XpLevel[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
@@ -239,6 +253,7 @@ export const AdminPanel: React.FC = () => {
         role === 'support_agent' ||
         role === 'analyst' ||
         Boolean(role === 'custom' && roleDef.canManageOrders);
+      const canFetchBanners = allowedTabs.includes('banners');
       const canFetchCourses =
         allowedTabs.includes('courses') ||
         allowedTabs.includes('course_content') ||
@@ -251,11 +266,16 @@ export const AdminPanel: React.FC = () => {
       const canFetchPyqs = allowedTabs.includes('pyqs');
       const canFetchSchedules = allowedTabs.includes('schedules');
       const canFetchAnnouncements = allowedTabs.includes('announcements');
+      const canFetchBlogs = allowedTabs.includes('blogs');
       const canFetchXp = allowedTabs.includes('xp_levels');
 
-      const [uList, cList, tList, topList, sList, aList, admList, logList, oList, xpList, roleList, subjList, pyqList, staffList] = await Promise.all([
+      const [uList, cList, tList, topList, sList, aList, admList, logList, oList, xpList, roleList, subjList, pyqList, staffList, blogList, bannerList] = await Promise.all([
         canFetchUsers ? adminFetchUsers(100).catch(() => []) : Promise.resolve([]),
-        canFetchCourses ? adminFetchAllCourses(100, scopeArg).catch(() => []) : Promise.resolve([]),
+        canFetchCourses
+          ? adminFetchAllCourses(100, scopeArg).catch(() => [])
+          : canFetchBanners
+            ? fetchPublishedCourses(100).catch(() => [])
+            : Promise.resolve([]),
         canFetchTests ? adminFetchAllTests(100, scopeArg).catch(() => []) : Promise.resolve([]),
         canFetchTopics ? adminFetchAllTopics(150, scopeArg).catch(() => []) : Promise.resolve([]),
         canFetchSchedules ? adminFetchExamSchedules(scopeArg).catch(() => []) : Promise.resolve([]),
@@ -268,6 +288,12 @@ export const AdminPanel: React.FC = () => {
         canFetchSubjects ? adminFetchAllTestSubjects(120).catch(() => []) : Promise.resolve([]),
         canFetchPyqs ? adminFetchAllPyqs(scopeArg, 400).catch(() => []) : Promise.resolve([]),
         isGlobalRole ? adminFetchStaffMembers(200).catch(() => []) : Promise.resolve([]),
+        canFetchBlogs
+          ? adminFetchAllBlogPosts(120, scopeArg).catch(() => [])
+          : canFetchBanners
+            ? fetchPublishedBlogPosts(60).catch(() => [])
+            : Promise.resolve([]),
+        canFetchBanners ? adminFetchAllHomeBanners(40, scopeArg).catch(() => []) : Promise.resolve([]),
       ]);
       setUsers(uList);
       setCourses(cList);
@@ -283,6 +309,8 @@ export const AdminPanel: React.FC = () => {
       setTestSubjects(subjList);
       setPyqs(pyqList);
       setStaffMembers(staffList);
+      setBlogPosts(blogList);
+      setHomeBanners(bannerList);
       if (tList.length > 0 && !selectedQuestionTestId) {
         setSelectedQuestionTestId(tList[0].id);
       }
@@ -638,6 +666,7 @@ export const AdminPanel: React.FC = () => {
             {activeTab === 'live_classes' && (
               <LiveClassesManager
                 courses={courses}
+                canEndLiveClasses={roleDef.canEndLiveClasses}
                 onToast={showToast}
                 onOpenCourseContent={courseId => {
                   setSelectedCourseForAction(courseId);
@@ -701,6 +730,7 @@ export const AdminPanel: React.FC = () => {
               <CourseContentManager
                 courses={courses}
                 defaultCourseId={selectedCourseForAction}
+                canEndLiveClasses={roleDef.canEndLiveClasses}
                 onRefreshCourses={loadAllData}
                 onToast={showToast}
                 onConfirm={setConfirmState}
@@ -815,6 +845,43 @@ export const AdminPanel: React.FC = () => {
                 }
                 openCreateNonce={newAnnNonce}
                 onRefresh={loadAllData}
+                onToast={showToast}
+                onConfirm={setConfirmState}
+              />
+            )}
+
+            {activeTab === 'banners' && (
+              <HomeBannersManager
+                banners={homeBanners}
+                courses={courses}
+                blogPosts={blogPosts}
+                loading={loading}
+                allowedExamIds={allowedExamIds}
+                allowAllTarget={!isExamRestricted}
+                canDelete={roleDef.canDeleteContent}
+                isReadOnly={roleDef.isReadOnly || !roleDef.canManageBanners}
+                onRefresh={async () => {
+                  await loadAllData();
+                  await refreshCloudCatalog();
+                }}
+                onToast={showToast}
+                onConfirm={setConfirmState}
+              />
+            )}
+
+            {activeTab === 'blogs' && (
+              <BlogsManager
+                blogPosts={blogPosts}
+                loading={loading}
+                allowedExamIds={allowedExamIds}
+                allowAllTarget={!isExamRestricted}
+                canDelete={roleDef.canDeleteContent}
+                isReadOnly={roleDef.isReadOnly || !roleDef.canManageBlogs}
+                onRefresh={async () => {
+                  await loadAllData();
+                  await refreshCloudCatalog();
+                }}
+                onOpenPublicBlog={postId => openBlog(postId)}
                 onToast={showToast}
                 onConfirm={setConfirmState}
               />

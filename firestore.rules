@@ -164,6 +164,24 @@ service cloud.firestore {
              ));
     }
 
+    function canEndLiveClassExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && hasRequiredExamScope(examId)) ||
+               (hasCustomRole() && ('canEndLiveClasses' in customRoleDoc()) && customRoleDoc().canEndLiveClasses == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function isEndingLiveItem(prev, next) {
+      return (('liveStatus' in next) && next.liveStatus == 'ended' && (!('liveStatus' in prev) || prev.liveStatus != 'ended')) ||
+             (('isLive' in prev) && prev.isLive == true && (!('isLive' in next) || next.isLive == false));
+    }
+
+    function isEndingLiveSession(prev, next) {
+      return (next.isActive == false && prev.isActive == true) ||
+             (('endedAt' in next) && !('endedAt' in prev));
+    }
+
     function hasActiveEnrollment(courseId) {
       return isSignedIn() &&
              exists(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)) &&
@@ -207,6 +225,40 @@ service cloud.firestore {
                )) ||
                (adminDoc().role == 'support_agent' && targetExam == 'all') ||
                (hasCustomRole() && customRoleDoc().canManageAnnouncements == true && customRoleDoc().isReadOnly == false && (
+                 customRoleDoc().requiresExamScope == true
+                   ? (targetExam != 'all' && hasRequiredExamScope(targetExam))
+                   : (!('assignedExams' in adminDoc()) || adminDoc().assignedExams.size() == 0 || (targetExam != 'all' && targetExam in adminDoc().assignedExams))
+               ))
+             ));
+    }
+
+    function canManageBlogTarget(targetExam) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && targetExam != 'all' && hasRequiredExamScope(targetExam)) ||
+               (adminDoc().role in ['community_manager', 'editor'] && (
+                 !('assignedExams' in adminDoc()) ||
+                 adminDoc().assignedExams.size() == 0 ||
+                 (targetExam != 'all' && targetExam in adminDoc().assignedExams)
+               )) ||
+               (hasCustomRole() && ('canManageBlogs' in customRoleDoc()) && customRoleDoc().canManageBlogs == true && customRoleDoc().isReadOnly == false && (
+                 customRoleDoc().requiresExamScope == true
+                   ? (targetExam != 'all' && hasRequiredExamScope(targetExam))
+                   : (!('assignedExams' in adminDoc()) || adminDoc().assignedExams.size() == 0 || (targetExam != 'all' && targetExam in adminDoc().assignedExams))
+               ))
+             ));
+    }
+
+    function canManageBannerTarget(targetExam) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && targetExam != 'all' && hasRequiredExamScope(targetExam)) ||
+               (adminDoc().role in ['community_manager', 'editor'] && (
+                 !('assignedExams' in adminDoc()) ||
+                 adminDoc().assignedExams.size() == 0 ||
+                 (targetExam != 'all' && targetExam in adminDoc().assignedExams)
+               )) ||
+               (hasCustomRole() && ('canManageBanners' in customRoleDoc()) && customRoleDoc().canManageBanners == true && customRoleDoc().isReadOnly == false && (
                  customRoleDoc().requiresExamScope == true
                    ? (targetExam != 'all' && hasRequiredExamScope(targetExam))
                    : (!('assignedExams' in adminDoc()) || adminDoc().assignedExams.size() == 0 || (targetExam != 'all' && targetExam in adminDoc().assignedExams))
@@ -996,18 +1048,19 @@ service cloud.firestore {
                'requiresExamScope', 'canEditContent', 'canDeleteContent',
                'canManageOrders', 'canManageStudents', 'canManageXpLevels',
                'canManageSchedules', 'canManageAnnouncements', 'canHostLive',
-               'canManageTeachers', 'isReadOnly', 'createdBy', 'createdAt', 'updatedAt'
+               'canEndLiveClasses', 'canManageTeachers', 'canManageBlogs', 'canManageBanners',
+               'isReadOnly', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == roleId &&
              isValidStringBounds(data.name, 2, 80) &&
              isValidStringBounds(data.shortLabel, 1, 24) &&
              isValidStringBounds(data.description, 0, 300) &&
              data.accent is string && data.accent in ['emerald', 'indigo', 'amber', 'sky', 'rose', 'violet', 'teal', 'orange', 'slate'] &&
-             data.allowedTabs is list && data.allowedTabs.size() >= 1 && data.allowedTabs.size() <= 15 &&
+             data.allowedTabs is list && data.allowedTabs.size() >= 1 && data.allowedTabs.size() <= 17 &&
              data.allowedTabs.hasOnly([
                'overview', 'live_classes', 'courses', 'course_content', 'tests',
                'pdf_import', 'questions', 'topics', 'pyqs', 'orders', 'students',
-               'schedules', 'announcements', 'xp_levels', 'access'
+               'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'access'
              ]) &&
              data.requiresExamScope is bool &&
              data.canEditContent is bool &&
@@ -1018,8 +1071,81 @@ service cloud.firestore {
              data.canManageSchedules is bool &&
              data.canManageAnnouncements is bool &&
              data.canHostLive is bool &&
+             (!('canEndLiveClasses' in data) || data.canEndLiveClasses is bool) &&
              (!('canManageTeachers' in data) || data.canManageTeachers is bool) &&
+             (!('canManageBlogs' in data) || data.canManageBlogs is bool) &&
+             (!('canManageBanners' in data) || data.canManageBanners is bool) &&
              data.isReadOnly is bool &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidHomeBanner(data, bannerId) {
+      return data.keys().hasAll([
+               'id', 'title', 'subtitle', 'bannerMedia', 'ctaLabel',
+               'linkType', 'linkTargetId', 'targetExam', 'orderIndex',
+               'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'title', 'subtitle', 'bannerMedia', 'ctaLabel',
+               'linkType', 'linkTargetId', 'linkTargetTitle', 'targetExam',
+               'orderIndex', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == bannerId &&
+             isValidStringBounds(data.title, 2, 100) &&
+             isValidStringBounds(data.subtitle, 0, 180) &&
+             isValidStringBounds(data.bannerMedia, 0, 500) &&
+             isValidStringBounds(data.ctaLabel, 0, 32) &&
+             data.linkType is string && data.linkType in ['none', 'course', 'blog'] &&
+             data.linkTargetId is string && data.linkTargetId.size() <= 128 &&
+             (data.linkType == 'none' ? data.linkTargetId.size() == 0 : isValidId(data.linkTargetId)) &&
+             (!('linkTargetTitle' in data) || isValidStringBounds(data.linkTargetTitle, 0, 140)) &&
+             data.targetExam is string && data.targetExam in ['all', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'] &&
+             data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 60 &&
+             data.isActive is bool &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidBlogUrl(url) {
+      return url is string &&
+             url.size() <= 500 &&
+             (url.size() == 0 || url.matches('^https?://.+'));
+    }
+
+    function isValidBlogPost(data, postId) {
+      return data.keys().hasAll([
+               'id', 'slug', 'title', 'subtitle', 'category', 'targetExam',
+               'coverBanner', 'authorName', 'readMinutes', 'highlights', 'body',
+               'tags', 'isPublished', 'isPinned', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'slug', 'title', 'subtitle', 'category', 'targetExam',
+               'coverBanner', 'authorName', 'readMinutes', 'highlights', 'body',
+               'importantDate', 'referenceLabel', 'referenceUrl',
+               'tags', 'isPublished', 'isPinned', 'createdBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == postId &&
+             data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 120 && data.slug.matches('^[a-z0-9\\-]+$') &&
+             isValidStringBounds(data.title, 4, 140) &&
+             isValidStringBounds(data.subtitle, 0, 240) &&
+             data.category is string && data.category in ['Exam Updates', 'Study Strategy', 'Notifications', 'Guides', 'Results', 'General'] &&
+             data.targetExam is string && data.targetExam in ['all', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'] &&
+             isValidStringBounds(data.coverBanner, 0, 500) &&
+             isValidStringBounds(data.authorName, 2, 80) &&
+             data.readMinutes is number && data.readMinutes >= 1 && data.readMinutes <= 60 &&
+             data.highlights is list && data.highlights.size() <= 5 &&
+             (data.highlights.size() == 0 || (data.highlights[0] is string && data.highlights[0].size() <= 200)) &&
+             isValidStringBounds(data.body, 10, 20000) &&
+             (!('importantDate' in data) || isValidStringBounds(data.importantDate, 0, 60)) &&
+             (!('referenceLabel' in data) || isValidStringBounds(data.referenceLabel, 0, 100)) &&
+             (!('referenceUrl' in data) || isValidBlogUrl(data.referenceUrl)) &&
+             data.tags is list && data.tags.size() <= 6 &&
+             (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 30)) &&
+             data.isPublished is bool &&
+             data.isPinned is bool &&
              isValidStringBounds(data.createdBy, 1, 128) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
@@ -1562,6 +1688,7 @@ service cloud.firestore {
         allow update: if isValidId(courseId) && isValidId(itemId) &&
                          isValidCourseItem(incoming(), courseId, itemId) &&
                          canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                         (!isEndingLiveItem(existing(), incoming()) || canEndLiveClassExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)) &&
                          incoming().id == existing().id &&
                          incoming().courseId == existing().courseId &&
                          incoming().updatedAt == request.time &&
@@ -1649,14 +1776,15 @@ service cloud.firestore {
         match /liveSessions/{sessionId} {
           allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && canAccessCourseItem(courseId, itemId);
           allow list: if isValidId(courseId) && isValidId(itemId) && canAccessCourseItem(courseId, itemId);
-          allow create: if isAdmin() &&
+          allow create: if canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
                            isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) &&
                            isValidLiveSession(incoming(), courseId, itemId, sessionId) &&
                            incoming().hostUid == request.auth.uid &&
                            incoming().startedAt == request.time &&
                            incoming().updatedAt == request.time &&
                            exists(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId));
-          allow update: if isAdmin() &&
+          allow update: if canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                           (!isEndingLiveSession(existing(), incoming()) || canEndLiveClassExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)) &&
                            isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) &&
                            isValidLiveSession(incoming(), courseId, itemId, sessionId) &&
                            incoming().id == existing().id &&
@@ -1668,7 +1796,8 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'sourceMode', 'isActive', 'viewerCount', 'micMuted', 'camOff', 'announcement', 'endedAt', 'updatedAt'
                            ]);
-          allow delete: if isAdmin() && isValidId(courseId) && isValidId(itemId) && isValidId(sessionId);
+          allow delete: if canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                           isValidId(courseId) && isValidId(itemId) && isValidId(sessionId);
 
           match /peers/{viewerUid} {
             allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && isValidId(viewerUid) && (
@@ -1894,7 +2023,7 @@ service cloud.firestore {
                          'requiresExamScope', 'canEditContent', 'canDeleteContent',
                          'canManageOrders', 'canManageStudents', 'canManageXpLevels',
                          'canManageSchedules', 'canManageAnnouncements', 'canHostLive',
-                         'canManageTeachers', 'isReadOnly', 'updatedAt'
+                         'canEndLiveClasses', 'canManageTeachers', 'canManageBlogs', 'canManageBanners', 'isReadOnly', 'updatedAt'
                        ]);
       allow delete: if isSuperAdmin() && isValidId(roleId);
     }
@@ -2000,5 +2129,74 @@ service cloud.firestore {
                        ]);
       allow delete: if isGlobalAdmin() && isValidId(memberId);
     }
+
+    // =========================================================================
+    // 17. BLOG POSTS (Uniform Editorial Template — Public read for published)
+    // =========================================================================
+    match /blogPosts/{postId} {
+      allow get: if isValidId(postId) && (
+        existing().isPublished == true ||
+        canManageBlogTarget(existing().targetExam)
+      );
+      allow list: if existing().isPublished == true ||
+                     isGlobalAdmin() ||
+                     canManageBlogTarget(existing().targetExam);
+      allow create: if isValidId(postId) &&
+                       isValidBlogPost(incoming(), postId) &&
+                       canManageBlogTarget(incoming().targetExam) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
+      allow update: if isValidId(postId) &&
+                       isValidBlogPost(incoming(), postId) &&
+                       canManageBlogTarget(existing().targetExam) &&
+                       canManageBlogTarget(incoming().targetExam) &&
+                       incoming().id == existing().id &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'slug', 'title', 'subtitle', 'category', 'targetExam',
+                         'coverBanner', 'authorName', 'readMinutes', 'highlights',
+                         'body', 'importantDate', 'referenceLabel', 'referenceUrl',
+                         'tags', 'isPublished', 'isPinned', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(postId) && canManageBlogTarget(existing().targetExam);
+    }
+
+    // =========================================================================
+    // 18. HOME BANNER SLIDER (Front rectangular carousel, 1-6 active banners)
+    // =========================================================================
+    match /homeBanners/{bannerId} {
+      allow get: if isValidId(bannerId) && (
+        existing().isActive == true ||
+        canManageBannerTarget(existing().targetExam)
+      );
+      allow list: if existing().isActive == true ||
+                     isGlobalAdmin() ||
+                     canManageBannerTarget(existing().targetExam);
+      allow create: if isValidId(bannerId) &&
+                       isValidHomeBanner(incoming(), bannerId) &&
+                       canManageBannerTarget(incoming().targetExam) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
+      allow update: if isValidId(bannerId) &&
+                       isValidHomeBanner(incoming(), bannerId) &&
+                       canManageBannerTarget(existing().targetExam) &&
+                       canManageBannerTarget(incoming().targetExam) &&
+                       incoming().id == existing().id &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'subtitle', 'bannerMedia', 'ctaLabel',
+                         'linkType', 'linkTargetId', 'linkTargetTitle',
+                         'targetExam', 'orderIndex', 'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(bannerId) && canManageBannerTarget(existing().targetExam);
+    }
   }
 }
+
+

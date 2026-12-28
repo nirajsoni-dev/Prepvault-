@@ -12,6 +12,7 @@ import {
   X,
   Shield,
   Cloud,
+  Newspaper,
 } from 'lucide-react';
 import { ExamSelectionModal } from './ExamSelectionModal';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../../firebase/adminService';
@@ -28,6 +29,7 @@ export const ProfileScreen: React.FC = () => {
     isSyncingWithFirebase,
     isAdmin,
     setCurrentScreen,
+    openBlog,
   } = useApp();
 
   const canOpenAdmin =
@@ -242,6 +244,21 @@ export const ProfileScreen: React.FC = () => {
                   <div>
                     <span className="text-sm font-semibold text-slate-900 block">Notifications</span>
                     <span className="text-xs text-slate-500">Daily reminders and test alerts</span>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openBlog()}
+                className="w-full px-6 py-4 flex items-center justify-between gap-4 hover:bg-slate-50 transition-colors text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5">
+                  <Newspaper className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div>
+                    <span className="text-sm font-semibold text-slate-900 block">Blog &amp; updates</span>
+                    <span className="text-xs text-slate-500">Exam guides, dates, and study articles</span>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />

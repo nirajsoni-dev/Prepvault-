@@ -12,6 +12,7 @@ import {
   User as UserIcon,
   Trophy,
   Mail,
+  Newspaper,
   Shield,
   ChevronRight,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     setActiveTab,
     currentScreen,
     setCurrentScreen,
+    openBlog,
     currentUser,
     selectedExam,
     isAdmin,
@@ -141,6 +143,15 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             >
               <Mail className="w-[18px] h-[18px] text-slate-400 shrink-0 stroke-[1.8]" />
               <span>Gmail &amp; Notices</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openBlog()}
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Newspaper className="w-[18px] h-[18px] text-slate-400 shrink-0 stroke-[1.8]" />
+              <span>Blog &amp; Updates</span>
             </button>
 
             {canOpenAdmin && (

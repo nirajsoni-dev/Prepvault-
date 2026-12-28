@@ -3380,6 +3380,8 @@ const VALID_ADMIN_TABS = new Set([
   'students',
   'schedules',
   'announcements',
+  'banners',
+  'blogs',
   'xp_levels',
   'access',
 ]);
@@ -3416,7 +3418,7 @@ export async function adminSaveCustomRole(
   const safeShort = (input.shortLabel || safeName.slice(0, 12)).trim().slice(0, 24);
   const safeTabs = Array.from(
     new Set((input.allowedTabs || []).filter(t => VALID_ADMIN_TABS.has(t)))
-  ).slice(0, 14);
+  ).slice(0, 17);
   if (safeTabs.length === 0) throw new Error('Select at least one allowed admin section.');
   const safeAccent: RoleAccent = VALID_ROLE_ACCENTS.includes(input.accent) ? input.accent : 'violet';
   const id = existingId ? sanitizeId(existingId, 'role') : sanitizeId(`role-${safeName}`, 'role');
@@ -3437,7 +3439,10 @@ export async function adminSaveCustomRole(
     canManageSchedules: input.isReadOnly ? false : Boolean(input.canManageSchedules),
     canManageAnnouncements: input.isReadOnly ? false : Boolean(input.canManageAnnouncements),
     canHostLive: input.isReadOnly ? false : Boolean(input.canHostLive),
+    canEndLiveClasses: input.isReadOnly ? false : Boolean(input.canEndLiveClasses),
     canManageTeachers: input.isReadOnly ? false : Boolean(input.canManageTeachers),
+    canManageBlogs: input.isReadOnly ? false : Boolean(input.canManageBlogs),
+    canManageBanners: input.isReadOnly ? false : Boolean(input.canManageBanners),
     isReadOnly: Boolean(input.isReadOnly),
     updatedAt: serverTimestamp(),
   };

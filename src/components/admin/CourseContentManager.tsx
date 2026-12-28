@@ -52,6 +52,7 @@ import {
 interface CourseContentManagerProps {
   courses: ManagedCourse[];
   defaultCourseId?: string;
+  canEndLiveClasses?: boolean;
   onRefreshCourses?: () => Promise<void> | void;
   onToast: (msg: string, type?: 'success' | 'error') => void;
   onConfirm: (opts: { title: string; message: string; confirmLabel: string; onConfirm: () => Promise<void> }) => void;
@@ -75,6 +76,7 @@ const RESOURCE_KINDS: { id: ResourceKind; label: string }[] = [
 export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
   courses,
   defaultCourseId,
+  canEndLiveClasses = false,
   onRefreshCourses,
   onToast,
   onConfirm,
@@ -503,6 +505,10 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
   };
 
   const handleToggleLiveStatus = async (item: CourseItem, next: LiveLectureStatus) => {
+    if (next === 'ended' && !canEndLiveClasses) {
+      onToast('Only Admin or roles with "End live classes" permission can close a class.', 'error');
+      return;
+    }
     setTogglingLiveId(item.id);
     try {
       await adminSetLectureLiveStatus(selectedCourseId, item.id, next, item.title);
@@ -972,15 +978,25 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                                 </button>
                               )}
                               {item.isLive && item.liveStatus === 'live' && (
-                                <button
-                                  type="button"
-                                  disabled={togglingLiveId === item.id}
-                                  onClick={() => handleToggleLiveStatus(item, 'ended')}
-                                  className="px-2.5 py-1 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 border border-slate-200 disabled:opacity-60 text-slate-700 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Square className="w-2.5 h-2.5 fill-current" />
-                                  End Live
-                                </button>
+                                canEndLiveClasses ? (
+                                  <button
+                                    type="button"
+                                    disabled={togglingLiveId === item.id}
+                                    onClick={() => handleToggleLiveStatus(item, 'ended')}
+                                    className="px-2.5 py-1 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 border border-slate-200 disabled:opacity-60 text-slate-700 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Square className="w-2.5 h-2.5 fill-current" />
+                                    End Live
+                                  </button>
+                                ) : (
+                                  <span
+                                    className="px-2 py-1 bg-slate-100 border border-slate-200 text-slate-500 rounded-md text-[10px] font-medium inline-flex items-center gap-1"
+                                    title="Only Admin or roles with End Live permission can close this class"
+                                  >
+                                    <Lock className="w-2.5 h-2.5" />
+                                    Admin only to end
+                                  </span>
+                                )
                               )}
                             </div>
                           </div>
@@ -1277,8 +1293,9 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                       <input
                         type="checkbox"
                         checked={itemForm.isLive}
+                        disabled={!canEndLiveClasses && Boolean(editingItem?.isLive && editingItem?.liveStatus !== 'ended')}
                         onChange={e => setItemForm({ ...itemForm, isLive: e.target.checked })}
-                        className="w-4 h-4 rounded text-rose-600"
+                        className="w-4 h-4 rounded text-rose-600 disabled:opacity-50"
                       />
                       <Radio className="w-3.5 h-3.5 text-rose-600" />
                       <span>Schedule / Host as Live Broadcast</span>
@@ -1342,7 +1359,12 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                           >
                             <option value="scheduled">Scheduled (Upcoming)</option>
                             <option value="live">Live Now</option>
-                            <option value="ended">Ended</option>
+                            <option
+                              value="ended"
+                              disabled={!canEndLiveClasses && editingItem?.liveStatus !== 'ended'}
+                            >
+                              Ended{!canEndLiveClasses && editingItem?.liveStatus !== 'ended' ? ' (Admin only)' : ''}
+                            </option>
                           </select>
                         </div>
                         <div>
@@ -1559,6 +1581,7 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
           playlist={items.filter(i => i.chapterId === previewLecture.chapterId && i.itemType === 'lecture')}
           chapterNotes={items.filter(i => i.chapterId === previewLecture.chapterId && i.itemType === 'note')}
           isAdmin={true}
+          canEndLiveClasses={canEndLiveClasses}
           viewerName={auth.currentUser?.displayName || previewLecture.teacherName || 'Teacher'}
           watchedIds={[]}
           onToggleWatched={() => {}}

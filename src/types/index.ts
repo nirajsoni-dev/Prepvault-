@@ -234,6 +234,7 @@ export type AppScreen =
   | 'analytics'
   | 'course_detail'
   | 'gmail'
+  | 'blog'
   | 'admin';
 
 export type MainTab = 
@@ -271,6 +272,8 @@ export type AdminTab =
   | 'pyqs'
   | 'schedules'
   | 'announcements'
+  | 'banners'
+  | 'blogs'
   | 'xp_levels'
   | 'access';
 
@@ -292,7 +295,10 @@ export interface CustomRoleDefinition {
   canManageSchedules: boolean;
   canManageAnnouncements: boolean;
   canHostLive: boolean;
+  canEndLiveClasses?: boolean;
   canManageTeachers?: boolean;
+  canManageBlogs?: boolean;
+  canManageBanners?: boolean;
   isReadOnly: boolean;
   createdBy: string;
   createdAt?: string | null;
@@ -784,3 +790,52 @@ export interface StaffMember {
   updatedAt?: string | null;
 }
 
+export type BlogCategory =
+  | 'Exam Updates'
+  | 'Study Strategy'
+  | 'Notifications'
+  | 'Guides'
+  | 'Results'
+  | 'General';
+
+export interface BlogPost {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  category: BlogCategory;
+  targetExam: ExamType | 'all';
+  coverBanner: string;
+  authorName: string;
+  readMinutes: number;
+  highlights: string[];
+  body: string;
+  importantDate?: string;
+  referenceLabel?: string;
+  referenceUrl?: string;
+  tags: string[];
+  isPublished: boolean;
+  isPinned: boolean;
+  createdBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export type BannerLinkType = 'none' | 'course' | 'blog';
+
+export interface HomeBanner {
+  id: string;
+  title: string;
+  subtitle: string;
+  bannerMedia: string;
+  ctaLabel: string;
+  linkType: BannerLinkType;
+  linkTargetId: string;
+  linkTargetTitle?: string;
+  targetExam: ExamType | 'all';
+  orderIndex: number;
+  isActive: boolean;
+  createdBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
