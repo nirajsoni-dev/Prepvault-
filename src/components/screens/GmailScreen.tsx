@@ -50,7 +50,8 @@ function formatAuthError(err: unknown): string {
     return 'Google sign-in popup was closed before completing.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'This app domain is not yet authorized in Firebase Authentication settings.';
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'current domain';
+    return `This domain (${host}) is not authorized in Firebase Auth. Add it in Firebase Console → first-display-vvxch → Authentication → Settings → Authorized domains.`;
   }
   if (msg.includes('401')) {
     return 'Your Gmail session expired. Please reconnect your Gmail account.';

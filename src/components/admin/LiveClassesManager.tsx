@@ -10,19 +10,26 @@ import {
   adminFetchCourseChapters,
   adminSaveCourseItem,
   adminSetLectureLiveStatus,
+  adminToggleItemFreePreview,
   isSafeHttpUrl,
 } from '../../firebase/adminService';
 import { auth } from '../../firebase/config';
 import { formatScheduledDate } from '../../utils/lectureVideo';
+import { getBatchDisplayCode } from '../../utils/identifiers';
 import { LecturePlayerModal } from '../course/LecturePlayerModal';
 import {
   CalendarClock,
+  Check,
+  Copy,
+  Eye,
   FolderOpen,
   Link2,
+  Lock,
   Play,
   Plus,
   Radio,
   RefreshCw,
+  Search,
   Square,
   Video,
   X,
@@ -46,6 +53,9 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
   const [rows, setRows] = useState<LiveRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | LiveLectureStatus>('all');
+  const [courseFilter, setCourseFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [hostingRow, setHostingRow] = useState<LiveRow | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -64,6 +74,7 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
     url: '',
     body: '',
     liveStatus: 'scheduled' as LiveLectureStatus,
+    isFreePreview: false,
   });
   const [saving, setSaving] = useState(false);
 
@@ -124,10 +135,57 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
     };
   }, [rows]);
 
+  const selectedCreateCourse = useMemo(
+    () => courses.find(c => c.id === selectedCourseId) || null,
+    [courses, selectedCourseId]
+  );
+
   const filteredRows = useMemo(() => {
-    if (statusFilter === 'all') return rows;
-    return rows.filter(r => (r.item.liveStatus || 'scheduled') === statusFilter);
-  }, [rows, statusFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return rows.filter(r => {
+      const matchStatus =
+        statusFilter === 'all' || (r.item.liveStatus || 'scheduled') === statusFilter;
+      const matchCourse = courseFilter === 'all' || r.course.id === courseFilter;
+      const matchQ =
+        !q ||
+        r.item.title.toLowerCase().includes(q) ||
+        (r.item.teacherName || '').toLowerCase().includes(q) ||
+        r.course.title.toLowerCase().includes(q) ||
+        getBatchDisplayCode(r.course).toLowerCase().includes(q) ||
+        r.chapterTitle.toLowerCase().includes(q);
+      return matchStatus && matchCourse && matchQ;
+    });
+  }, [rows, statusFilter, courseFilter, searchQuery]);
+
+  const handleTogglePreview = async (row: LiveRow) => {
+    setBusyId(row.item.id);
+    const next = !row.item.isFreePreview;
+    try {
+      await adminToggleItemFreePreview(row.course.id, row.item.id, next, row.item.title);
+      onToast(next ? 'Demo preview enabled (visible before buying)' : 'Locked behind batch purchase');
+      await loadLiveHub();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update preview flag.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCopySchedule = (row: LiveRow) => {
+    const details = [
+      `${row.item.title} (${getBatchDisplayCode(row.course)})`,
+      row.course.title,
+      row.item.teacherName ? `Teacher: ${row.item.teacherName}` : '',
+      row.item.scheduledAt ? `Time: ${formatScheduledDate(row.item.scheduledAt)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    navigator.clipboard?.writeText(details).then(() => {
+      setCopiedId(row.item.id);
+      setTimeout(() => setCopiedId(prev => (prev === row.item.id ? null : prev)), 1800);
+      onToast('Class schedule copied');
+    }).catch(() => {});
+  };
 
   const handleStatusChange = async (row: LiveRow, next: LiveLectureStatus) => {
     setBusyId(row.item.id);
@@ -172,6 +230,7 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
         broadcastMode: form.broadcastMode,
         scheduledAt: form.scheduledAt,
         teacherName: form.teacherName.trim(),
+        isFreePreview: form.isFreePreview,
         isPublished: true,
       });
       onToast(`Scheduled live class "${form.title.trim()}"`);
@@ -186,6 +245,7 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
         url: '',
         body: '',
         liveStatus: 'scheduled',
+        isFreePreview: false,
       });
       await loadLiveHub();
     } catch (err) {
@@ -260,49 +320,76 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
       </div>
 
       {/* Controls Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex p-1 bg-slate-200/70 rounded-xl self-start">
-          {[
-            { id: 'all' as const, label: `All (${rows.length})` },
-            { id: 'live' as const, label: `Live (${counts.live})` },
-            { id: 'scheduled' as const, label: `Scheduled (${counts.scheduled})` },
-            { id: 'ended' as const, label: `Ended (${counts.ended})` },
-          ].map(tab => (
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="inline-flex p-1 bg-slate-200/70 rounded-xl self-start">
+            {[
+              { id: 'all' as const, label: `All (${rows.length})` },
+              { id: 'live' as const, label: `Live (${counts.live})` },
+              { id: 'scheduled' as const, label: `Scheduled (${counts.scheduled})` },
+              { id: 'ended' as const, label: `Ended (${counts.ended})` },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+                  statusFilter === tab.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
-              key={tab.id}
               type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-                statusFilter === tab.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={loadLiveHub}
+              disabled={loading}
+              className="h-9 px-3 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              {tab.label}
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
             </button>
-          ))}
+            <button
+              type="button"
+              disabled={courses.length === 0}
+              onClick={() => {
+                setSelectedCourseId(courses[0]?.id || '');
+                setShowCreate(true);
+              }}
+              className="h-9 px-4 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Schedule Live Class
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={loadLiveHub}
-            disabled={loading}
-            className="h-9 px-3 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search title, teacher, batch code..."
+              className="w-full h-9 pl-9 pr-3 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <select
+            value={courseFilter}
+            onChange={e => setCourseFilter(e.target.value)}
+            className="h-9 px-3 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            disabled={courses.length === 0}
-            onClick={() => {
-              setSelectedCourseId(courses[0]?.id || '');
-              setShowCreate(true);
-            }}
-            className="h-9 px-4 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Schedule Live Class
-          </button>
+            <option value="all">All Batches</option>
+            {courses.map(c => (
+              <option key={c.id} value={c.id}>
+                {getBatchDisplayCode(c)} · {c.title}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -356,9 +443,15 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
                       ) : (
                         <span className="text-amber-700 font-semibold">Scheduled</span>
                       )}
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] font-bold text-slate-700">
+                        {getBatchDisplayCode(row.course)}
+                      </span>
                       <span>· {row.course.title}</span>
                       <span>· {row.chapterTitle}</span>
-                      {hasReplay && <span className="text-emerald-700 font-semibold">· Replay Ready</span>}
+                      {row.item.isFreePreview && (
+                        <span className="text-emerald-700 font-semibold">· Free Demo</span>
+                      )}
+                      {hasReplay && <span className="text-sky-700 font-semibold">· Replay Ready</span>}
                     </div>
                     <h3 className="text-sm font-bold text-slate-900 truncate">{row.item.title}</h3>
                     <p className="text-xs text-slate-500 truncate">
@@ -428,6 +521,30 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     Replay
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyId === row.item.id}
+                    onClick={() => handleTogglePreview(row)}
+                    className={`h-9 px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                      row.item.isFreePreview
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                    title={row.item.isFreePreview ? 'Visible to non-buyers (click to lock)' : 'Locked for buyers only (click to make Free Demo)'}
+                  >
+                    {row.item.isFreePreview ? <Eye className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                    <span className="hidden xl:inline">{row.item.isFreePreview ? 'Demo' : 'Locked'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopySchedule(row)}
+                    className="h-9 w-9 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 inline-flex items-center justify-center cursor-pointer"
+                    title="Copy class details"
+                  >
+                    {copiedId === row.item.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
 
                   <button
@@ -515,11 +632,17 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
                   <input
                     type="text"
                     maxLength={100}
+                    list="batch-teacher-options"
                     value={form.teacherName}
                     onChange={e => setForm({ ...form, teacherName: e.target.value })}
                     placeholder="e.g. Rajeev Sir"
                     className="w-full h-10 px-3 border border-slate-200 rounded-xl text-xs"
                   />
+                  <datalist id="batch-teacher-options">
+                    {(selectedCreateCourse?.teachers || []).map(t => (
+                      <option key={t.id} value={t.name}>{t.subject}</option>
+                    ))}
+                  </datalist>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Duration</label>
@@ -617,6 +740,19 @@ export const LiveClassesManager: React.FC<LiveClassesManagerProps> = ({
                   className="w-full p-3 border border-slate-200 rounded-xl text-xs"
                 />
               </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.isFreePreview}
+                  onChange={e => setForm({ ...form, isFreePreview: e.target.checked })}
+                  className="mt-0.5 rounded border-emerald-300 text-emerald-600"
+                />
+                <span className="text-xs leading-relaxed">
+                  <span className="font-semibold text-emerald-950 block">Allow Free Demo before buying</span>
+                  <span className="text-emerald-800">Unpurchased students can also watch this live class as a demo preview.</span>
+                </span>
+              </label>
 
               <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
                 <button

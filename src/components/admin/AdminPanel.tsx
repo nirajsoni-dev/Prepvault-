@@ -13,6 +13,7 @@ import {
   ManagedTest,
   ManagedTopic,
   PyqQuestion,
+  StaffMember,
   User,
   XpLevel,
 } from '../../types';
@@ -37,6 +38,7 @@ import {
   adminFetchAuditLogs,
   adminFetchExamSchedules,
   adminFetchOrders,
+  adminFetchStaffMembers,
   adminFetchUsers,
   adminSeedExamSchedules,
   adminSeedStarterTests,
@@ -121,7 +123,7 @@ const NAV_GROUPS: {
       { id: 'schedules', label: 'Exam Schedules', icon: Calendar },
       { id: 'announcements', label: 'Announcements', icon: Megaphone },
       { id: 'xp_levels', label: 'XP Hub Levels', icon: Trophy },
-      { id: 'access', label: 'Access & Logs', icon: Shield },
+      { id: 'access', label: 'Team, Roles & Logs', icon: Shield },
     ],
   },
 ];
@@ -189,6 +191,7 @@ export const AdminPanel: React.FC = () => {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [xpLevels, setXpLevels] = useState<XpLevel[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [customRoles, setCustomRoles] = useState<CustomRoleDefinition[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(false);
@@ -250,7 +253,7 @@ export const AdminPanel: React.FC = () => {
       const canFetchAnnouncements = allowedTabs.includes('announcements');
       const canFetchXp = allowedTabs.includes('xp_levels');
 
-      const [uList, cList, tList, topList, sList, aList, admList, logList, oList, xpList, roleList, subjList, pyqList] = await Promise.all([
+      const [uList, cList, tList, topList, sList, aList, admList, logList, oList, xpList, roleList, subjList, pyqList, staffList] = await Promise.all([
         canFetchUsers ? adminFetchUsers(100).catch(() => []) : Promise.resolve([]),
         canFetchCourses ? adminFetchAllCourses(100, scopeArg).catch(() => []) : Promise.resolve([]),
         canFetchTests ? adminFetchAllTests(100, scopeArg).catch(() => []) : Promise.resolve([]),
@@ -264,6 +267,7 @@ export const AdminPanel: React.FC = () => {
         isGlobalRole ? fetchCustomRoles().catch(() => []) : Promise.resolve([]),
         canFetchSubjects ? adminFetchAllTestSubjects(120).catch(() => []) : Promise.resolve([]),
         canFetchPyqs ? adminFetchAllPyqs(scopeArg, 400).catch(() => []) : Promise.resolve([]),
+        isGlobalRole ? adminFetchStaffMembers(200).catch(() => []) : Promise.resolve([]),
       ]);
       setUsers(uList);
       setCourses(cList);
@@ -278,6 +282,7 @@ export const AdminPanel: React.FC = () => {
       setCustomRoles(roleList);
       setTestSubjects(subjList);
       setPyqs(pyqList);
+      setStaffMembers(staffList);
       if (tList.length > 0 && !selectedQuestionTestId) {
         setSelectedQuestionTestId(tList[0].id);
       }
@@ -667,9 +672,11 @@ export const AdminPanel: React.FC = () => {
               <CoursesManager
                 courses={courses}
                 tests={tests}
+                staffMembers={staffMembers}
                 loading={loading}
                 allowedExamIds={allowedExamIds}
                 canDelete={roleDef.canDeleteContent}
+                canManageTeachers={roleDef.canManageTeachers}
                 isReadOnly={!roleDef.canEditContent}
                 onRefresh={loadAllData}
                 onOpenContentForCourse={courseId => {
@@ -831,6 +838,8 @@ export const AdminPanel: React.FC = () => {
             {activeTab === 'access' && (
               <AccessAndLogsManager
                 admins={admins}
+                staffMembers={staffMembers}
+                users={users}
                 customRoles={customRoles}
                 auditLogs={auditLogs}
                 loading={loading}

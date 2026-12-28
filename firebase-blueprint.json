@@ -41,6 +41,8 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminUserCode": { "type": "string", "maxLength": 32 },
+        "registrationCompleted": { "type": "boolean" },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "email": { "type": "string", "minLength": 0, "maxLength": 150 },
         "phoneNumber": { "type": "string", "maxLength": 25 },
@@ -274,14 +276,19 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 2, "maxLength": 140 },
         "description": { "type": "string", "maxLength": 600 },
+        "exploreDescription": { "type": "string", "maxLength": 4000 },
         "courseType": { "type": "string", "enum": ["test-series", "full-course", "crash-course", "revision", "other"] },
         "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
         "examIds": { "type": "array", "description": "Bounded list (1 to 7) of target exam IDs this batch serves" },
         "subjects": { "type": "array", "description": "Bounded list (up to 20) of custom or standard subject IDs in this batch" },
+        "teachers": { "type": "array", "description": "Bounded list (up to 15) of public faculty display profiles (no email/phone PII)" },
         "price": { "type": "number" },
         "originalPrice": { "type": "number" },
         "isFree": { "type": "boolean" },
         "durationLabel": { "type": "string", "maxLength": 60 },
+        "classLevel": { "type": "string", "maxLength": 40 },
+        "batchCode": { "type": "string", "maxLength": 32 },
+        "batchOrder": { "type": "number" },
         "batchTag": { "type": "string", "maxLength": 40 },
         "teacherSubtitle": { "type": "string", "maxLength": 100 },
         "bannerUrl": { "type": "string", "maxLength": 500 },
@@ -371,6 +378,7 @@
         "title": { "type": "string", "minLength": 2, "maxLength": 140 },
         "orderIndex": { "type": "number" },
         "summary": { "type": "string", "maxLength": 400 },
+        "isFreePreview": { "type": "boolean" },
         "isPublished": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -402,6 +410,7 @@
         "scheduledAt": { "type": "string", "maxLength": 40 },
         "teacherName": { "type": "string", "maxLength": 100 },
         "recordingUrl": { "type": "string", "maxLength": 600 },
+        "isFreePreview": { "type": "boolean" },
         "isPublished": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -470,6 +479,7 @@
         "viewerCount": { "type": "number" },
         "micMuted": { "type": "boolean" },
         "camOff": { "type": "boolean" },
+        "announcement": { "type": "string", "maxLength": 240 },
         "startedAt": { "type": "string", "format": "date-time" },
         "endedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -580,6 +590,7 @@
         "canManageSchedules": { "type": "boolean" },
         "canManageAnnouncements": { "type": "boolean" },
         "canHostLive": { "type": "boolean" },
+        "canManageTeachers": { "type": "boolean" },
         "isReadOnly": { "type": "boolean" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -664,12 +675,37 @@
         "chapterLabel", "chapterEnabled", "chapterOrder",
         "updatedAt"
       ]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Teacher or staff member registered by email and phone number inside the Admin Panel",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "category": { "type": "string", "enum": ["teacher", "staff"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "phoneNumber": { "type": "string", "minLength": 7, "maxLength": 25 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "subjects": { "type": "array", "description": "Bounded list (up to 10) of subject labels for faculty" },
+        "assignedExams": { "type": "array", "description": "Bounded list (up to 7) of target exam IDs" },
+        "isActive": { "type": "boolean" },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "staffCode", "category", "name", "email", "phoneNumber", "isActive", "addedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Role-based allowlist for panel administrators"
+    },
+    "/staffMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Admin-managed teachers and staff directory registered by email and phone number (PII isolated to global admins)"
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/EnrollmentOrder" },

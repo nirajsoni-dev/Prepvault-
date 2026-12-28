@@ -161,6 +161,8 @@ export interface TestResult {
 
 export interface User {
   id: string;
+  adminUserCode?: string;
+  registrationCompleted?: boolean;
   name: string;
   email: string;
   phoneNumber?: string;
@@ -290,6 +292,7 @@ export interface CustomRoleDefinition {
   canManageSchedules: boolean;
   canManageAnnouncements: boolean;
   canHostLive: boolean;
+  canManageTeachers?: boolean;
   isReadOnly: boolean;
   createdBy: string;
   createdAt?: string | null;
@@ -439,18 +442,35 @@ export interface AuditLog {
 
 export type CourseType = 'test-series' | 'full-course' | 'crash-course' | 'revision' | 'other';
 
+export interface CourseTeacher {
+  id: string;
+  name: string;
+  subject: string;
+  roleTitle?: string;
+  experience?: string;
+  bio?: string;
+  photoUrl?: string;
+  scheduleNote?: string;
+  staffCode?: string;
+}
+
 export interface ManagedCourse {
   id: string;
   title: string;
   description: string;
+  exploreDescription?: string;
   courseType: CourseType;
   examId: ExamType;
   examIds?: ExamType[];
   subjects?: string[];
+  teachers?: CourseTeacher[];
   price: number;
   originalPrice?: number;
   isFree: boolean;
   durationLabel: string;
+  classLevel?: string;
+  batchCode?: string;
+  batchOrder?: number;
   batchTag?: string;
   teacherSubtitle?: string;
   upiId?: string;
@@ -526,6 +546,7 @@ export interface CourseChapter {
   title: string;
   orderIndex: number;
   summary: string;
+  isFreePreview?: boolean;
   isPublished: boolean;
   updatedAt?: string | null;
 }
@@ -556,6 +577,7 @@ export interface CourseItem {
   scheduledAt?: string;
   teacherName?: string;
   recordingUrl?: string;
+  isFreePreview?: boolean;
   isPublished: boolean;
   updatedAt?: string | null;
 }
@@ -571,6 +593,7 @@ export interface LiveBroadcastSession {
   viewerCount: number;
   micMuted: boolean;
   camOff: boolean;
+  announcement?: string;
   startedAt?: string | null;
   endedAt?: string | null;
   updatedAt?: string | null;
@@ -742,3 +765,22 @@ export interface TestTabsConfig {
   chapterOrder: number;
   updatedAt?: string | null;
 }
+
+export type StaffCategory = 'teacher' | 'staff';
+
+export interface StaffMember {
+  id: string;
+  staffCode: string;
+  category: StaffCategory;
+  name: string;
+  email: string;
+  phoneNumber: string;
+  designation?: string;
+  subjects?: string[];
+  assignedExams?: ExamType[];
+  isActive: boolean;
+  addedBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+

@@ -4,6 +4,7 @@ import { EXAMS_LIST } from '../../data/mockData';
 import { ExamType, ManagedCourse } from '../../types';
 import { courseMatchesExam, formatCourseExamsLabel } from '../../utils/courseMeta';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { getBatchDisplayCode } from '../../utils/identifiers';
 import { CheckoutConfirmPayload, CourseCheckoutModal } from '../course/CourseCheckoutModal';
 import {
   ArrowRight,
@@ -246,10 +247,11 @@ export const MyCoursesScreen: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {displayedList.map(course => {
+          {displayedList.map((course, idx) => {
             const isEnrolled = enrolledIds.has(course.id);
             const isPending = pendingIds.has(course.id);
             const examLabel = formatCourseExamsLabel(course);
+            const displayBatchCode = getBatchDisplayCode(course, idx + 1);
             const linkedTests = testsByCourse[course.id] || [];
             const isFree = course.isFree || course.price <= 0;
             const discountPct = getDiscountPct(course);
@@ -275,9 +277,15 @@ export const MyCoursesScreen: React.FC = () => {
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/55 to-slate-950/35 pointer-events-none" />
                   <div className="relative space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-[11px] text-slate-200 font-medium">
-                      <span className="truncate">
-                        {examLabel} · {COURSE_TYPE_LABEL[course.courseType] || 'Program'}
-                        {course.batchTag ? ` · ${course.batchTag}` : ''}
+                      <span className="truncate flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded bg-white/15 border border-white/20 font-mono text-[10px] font-bold text-white shrink-0">
+                          {displayBatchCode}
+                        </span>
+                        <span className="truncate">
+                          {examLabel} · {COURSE_TYPE_LABEL[course.courseType] || 'Program'}
+                          {course.classLevel && course.classLevel !== 'All' ? ` · ${course.classLevel}` : ''}
+                          {course.batchTag ? ` · ${course.batchTag}` : ''}
+                        </span>
                       </span>
                       {isEnrolled ? (
                         <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold shrink-0">
@@ -318,6 +326,12 @@ export const MyCoursesScreen: React.FC = () => {
                         <Radio className="w-3.5 h-3.5 text-slate-400" />
                         Live &amp; Recorded
                       </span>
+                      {(course.teachers?.length || 0) > 0 && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <GraduationCap className="w-3.5 h-3.5 text-indigo-500" />
+                          {course.teachers?.length} {course.teachers?.length === 1 ? 'Teacher' : 'Teachers'}
+                        </span>
+                      )}
                       {course.durationLabel && (
                         <span className="inline-flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-slate-400" />

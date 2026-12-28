@@ -7,12 +7,17 @@ import {
   CustomRoleDefinition,
   ExamType,
   RoleAccent,
+  StaffCategory,
+  StaffMember,
+  User,
 } from '../../types';
 import {
   adminDeleteCustomRole,
+  adminDeleteStaffMember,
   adminGrantAdmin,
   adminRevokeAdmin,
   adminSaveCustomRole,
+  adminSaveStaffMember,
   adminUpdateAdmin,
   BOOTSTRAPPED_ADMIN_EMAIL,
 } from '../../firebase/adminService';
@@ -27,21 +32,29 @@ import {
   getRoleDefinition,
 } from '../../utils/rbac';
 import {
+  Briefcase,
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
+  GraduationCap,
   Lock,
+  Mail,
   Pencil,
   Plus,
   Search,
   Shield,
+  Smartphone,
   Sparkles,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 
 interface AccessAndLogsManagerProps {
   admins: AdminUser[];
+  staffMembers: StaffMember[];
+  users: User[];
   customRoles: CustomRoleDefinition[];
   auditLogs: AuditLog[];
   loading: boolean;
@@ -77,6 +90,7 @@ interface CustomRoleFormState {
   canManageSchedules: boolean;
   canManageAnnouncements: boolean;
   canHostLive: boolean;
+  canManageTeachers: boolean;
   isReadOnly: boolean;
 }
 
@@ -106,13 +120,38 @@ const EMPTY_CUSTOM_ROLE: CustomRoleFormState = {
   canManageSchedules: false,
   canManageAnnouncements: false,
   canHostLive: false,
+  canManageTeachers: false,
   isReadOnly: false,
 };
 
 const ACCENT_KEYS = Object.keys(ROLE_ACCENT_STYLES) as RoleAccent[];
 
+interface StaffFormState {
+  category: StaffCategory;
+  name: string;
+  email: string;
+  phoneNumber: string;
+  designation: string;
+  subjectsText: string;
+  assignedExams: ExamType[];
+  isActive: boolean;
+}
+
+const EMPTY_STAFF_FORM: StaffFormState = {
+  category: 'teacher',
+  name: '',
+  email: '',
+  phoneNumber: '',
+  designation: '',
+  subjectsText: '',
+  assignedExams: [],
+  isActive: true,
+};
+
 export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
   admins,
+  staffMembers,
+  users,
   customRoles,
   auditLogs,
   loading,
@@ -121,6 +160,7 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
   onToast,
   onConfirm,
 }) => {
+  const [sectionTab, setSectionTab] = useState<'staff' | 'roles' | 'logs'>('staff');
   const [showModal, setShowModal] = useState(false);
   const [editingUid, setEditingUid] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -133,6 +173,171 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [examFilter, setExamFilter] = useState<string>('all');
   const [form, setForm] = useState<RoleFormState>(EMPTY_FORM);
+
+  // Teachers & Staff (Email + Phone) directory state
+  const [staffSearch, setStaffSearch] = useState('');
+  const [staffCategoryFilter, setStaffCategoryFilter] = useState<'all' | StaffCategory>('all');
+  const [showStaffModal, setShowStaffModal] = useState(false);
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [staffForm, setStaffForm] = useState<StaffFormState>(EMPTY_STAFF_FORM);
+  const [savingStaff, setSavingStaff] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  const copyStaffCode = (val: string) => {
+    navigator.clipboard?.writeText(val).then(() => {
+      setCopiedCode(val);
+      setTimeout(() => setCopiedCode(prev => (prev === val ? null : prev)), 1800);
+    }).catch(() => {});
+  };
+
+  const filteredStaff = useMemo(() => {
+    const q = staffSearch.trim().toLowerCase();
+    return staffMembers.filter(m => {
+      if (staffCategoryFilter !== 'all' && m.category !== staffCategoryFilter) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        m.phoneNumber.toLowerCase().includes(q) ||
+        m.staffCode.toLowerCase().includes(q) ||
+        (m.designation || '').toLowerCase().includes(q) ||
+        (m.subjects || []).some(s => s.toLowerCase().includes(q))
+      );
+    });
+  }, [staffMembers, staffSearch, staffCategoryFilter]);
+
+  const findMatchedUser = (member: StaffMember): User | undefined => {
+    const emailLower = member.email.trim().toLowerCase();
+    const phoneDigits = member.phoneNumber.replace(/\D/g, '').slice(-10);
+    return users.find(u => {
+      const uEmail = (u.email || '').trim().toLowerCase();
+      const uPhone = (u.phoneNumber || '').replace(/\D/g, '').slice(-10);
+      return (emailLower && uEmail === emailLower) || (phoneDigits.length >= 10 && uPhone === phoneDigits);
+    });
+  };
+
+  const openAddStaff = (defaultCat: StaffCategory = 'teacher') => {
+    setEditingStaffId(null);
+    setStaffForm({ ...EMPTY_STAFF_FORM, category: defaultCat });
+    setShowStaffModal(true);
+  };
+
+  const openEditStaff = (member: StaffMember) => {
+    setEditingStaffId(member.id);
+    setStaffForm({
+      category: member.category,
+      name: member.name,
+      email: member.email,
+      phoneNumber: member.phoneNumber,
+      designation: member.designation || '',
+      subjectsText: (member.subjects || []).join(', '),
+      assignedExams: member.assignedExams ? [...member.assignedExams] : [],
+      isActive: member.isActive !== false,
+    });
+    setShowStaffModal(true);
+  };
+
+  const toggleStaffExam = (examId: ExamType) => {
+    setStaffForm(prev => ({
+      ...prev,
+      assignedExams: prev.assignedExams.includes(examId)
+        ? prev.assignedExams.filter(id => id !== examId)
+        : [...prev.assignedExams, examId],
+    }));
+  };
+
+  const handleSaveStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingStaff(true);
+    try {
+      const subjects = staffForm.subjectsText
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .slice(0, 10);
+      await adminSaveStaffMember(
+        {
+          category: staffForm.category,
+          name: staffForm.name,
+          email: staffForm.email,
+          phoneNumber: staffForm.phoneNumber,
+          designation: staffForm.designation,
+          subjects,
+          assignedExams: staffForm.assignedExams,
+          isActive: staffForm.isActive,
+        },
+        editingStaffId || undefined
+      );
+      onToast(
+        editingStaffId
+          ? `Updated ${staffForm.category} "${staffForm.name}"`
+          : `Added ${staffForm.category} "${staffForm.name}"`
+      );
+      setShowStaffModal(false);
+      setEditingStaffId(null);
+      setStaffForm(EMPTY_STAFF_FORM);
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save teacher/staff member.', 'error');
+    } finally {
+      setSavingStaff(false);
+    }
+  };
+
+  const handleToggleStaffActive = async (member: StaffMember) => {
+    try {
+      await adminSaveStaffMember(
+        {
+          category: member.category,
+          name: member.name,
+          email: member.email,
+          phoneNumber: member.phoneNumber,
+          designation: member.designation,
+          subjects: member.subjects,
+          assignedExams: member.assignedExams,
+          isActive: member.isActive === false,
+        },
+        member.id
+      );
+      onToast(`${member.name} is now ${member.isActive === false ? 'active' : 'inactive'}`);
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update status.', 'error');
+    }
+  };
+
+  const handleDeleteStaff = (member: StaffMember) => {
+    onConfirm({
+      title: `Remove ${member.category}`,
+      message: `Remove ${member.name} (${member.email} · ${member.phoneNumber}) from the Teachers & Staff directory?`,
+      confirmLabel: 'Remove',
+      onConfirm: async () => {
+        try {
+          await adminDeleteStaffMember(member.id, member.name, member.category);
+          onToast(`Removed ${member.name}`);
+          await onRefresh();
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : 'Failed to remove member.', 'error');
+        }
+      },
+    });
+  };
+
+  const openGrantRoleForMatched = (member: StaffMember, matched: User) => {
+    setSectionTab('roles');
+    setEditingUid(null);
+    setForm({
+      uid: matched.id,
+      name: member.name || matched.name,
+      email: member.email || matched.email,
+      title: member.designation || (member.category === 'teacher' ? 'Faculty' : 'Staff'),
+      role: 'exam_admin',
+      customRoleId: '',
+      assignedExams: member.assignedExams && member.assignedExams.length > 0 ? [...member.assignedExams] : ['jee-main'],
+      isActive: true,
+    });
+    setShowModal(true);
+  };
 
   const customRoleMap = useMemo(() => {
     const map = new Map<string, CustomRoleDefinition>();
@@ -222,6 +427,7 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
       canManageSchedules: Boolean(cr.canManageSchedules),
       canManageAnnouncements: Boolean(cr.canManageAnnouncements),
       canHostLive: Boolean(cr.canHostLive),
+      canManageTeachers: Boolean(cr.canManageTeachers),
       isReadOnly: Boolean(cr.isReadOnly),
     });
     setShowCustomModal(true);
@@ -255,6 +461,7 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
           canManageSchedules: customForm.isReadOnly ? false : customForm.canManageSchedules,
           canManageAnnouncements: customForm.isReadOnly ? false : customForm.canManageAnnouncements,
           canHostLive: customForm.isReadOnly ? false : customForm.canHostLive,
+          canManageTeachers: customForm.isReadOnly ? false : customForm.canManageTeachers,
           isReadOnly: customForm.isReadOnly,
         },
         editingCustomRoleId || undefined
@@ -440,8 +647,304 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
     return a.role === 'exam_admin' || a.role === 'exam_editor' || cr?.requiresExamScope || (a.assignedExams && a.assignedExams.length > 0);
   }).length;
 
+  const teacherCount = staffMembers.filter(m => m.category === 'teacher').length;
+  const staffOnlyCount = staffMembers.filter(m => m.category === 'staff').length;
+  const activeStaffCount = staffMembers.filter(m => m.isActive !== false).length;
+
   return (
     <div className="space-y-6">
+      {/* Top Section Tabs */}
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+        <button
+          type="button"
+          onClick={() => setSectionTab('staff')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            sectionTab === 'staff'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <GraduationCap className="w-3.5 h-3.5" />
+          Teachers &amp; Staff
+          <span className="ml-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+            {staffMembers.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('roles')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            sectionTab === 'roles'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Shield className="w-3.5 h-3.5" />
+          Roles &amp; Permissions
+          <span className="ml-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+            {activeCount + 1}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('logs')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            sectionTab === 'logs'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Audit Logs
+          <span className="ml-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+            {auditLogs.length}
+          </span>
+        </button>
+      </div>
+
+      {/* TEACHERS & STAFF DIRECTORY (Email + Phone) */}
+      {sectionTab === 'staff' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-500">Total directory</div>
+              <div className="text-2xl font-display font-bold text-slate-900 mt-1 tabular-nums">{staffMembers.length}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-500">Teachers</div>
+              <div className="text-2xl font-display font-bold text-emerald-700 mt-1 tabular-nums">{teacherCount}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-500">Staff</div>
+              <div className="text-2xl font-display font-bold text-sky-700 mt-1 tabular-nums">{staffOnlyCount}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-500">Active</div>
+              <div className="text-2xl font-display font-bold text-slate-900 mt-1 tabular-nums">{activeStaffCount}</div>
+            </div>
+          </div>
+
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">Teachers &amp; Staff (Email + Phone)</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Add teachers and staff directly using email and mobile number — no Firebase UID required. Auto-matched when they sign up.
+                </p>
+              </div>
+              {canManageRoles && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openAddStaff('teacher')}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Teacher
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAddStaff('staff')}
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Staff
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={staffSearch}
+                  onChange={e => setStaffSearch(e.target.value)}
+                  placeholder="Search name, ID code, email, phone, subject..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+              <select
+                value={staffCategoryFilter}
+                onChange={e => setStaffCategoryFilter(e.target.value as 'all' | StaffCategory)}
+                className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="all">All members</option>
+                <option value="teacher">Teachers only</option>
+                <option value="staff">Staff only</option>
+              </select>
+            </div>
+
+            {filteredStaff.length === 0 ? (
+              <div className="py-14 px-6 text-center space-y-2">
+                <GraduationCap className="w-6 h-6 text-slate-400 mx-auto" />
+                <p className="text-sm font-medium text-slate-800">No teachers or staff added yet</p>
+                <p className="text-xs text-slate-500">
+                  Use &ldquo;Add Teacher&rdquo; or &ldquo;Add Staff&rdquo; to register team members by their email and mobile number.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-5">Member</th>
+                      <th className="py-2.5 px-4">ID Code</th>
+                      <th className="py-2.5 px-4">Contact (Email + Phone)</th>
+                      <th className="py-2.5 px-4">Exams / Subjects</th>
+                      <th className="py-2.5 px-4">Account Link</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStaff.map(m => {
+                      const matched = findMatchedUser(m);
+                      const alreadyAdmin = matched ? admins.some(a => a.uid === matched.id) : false;
+                      const isTeacher = m.category === 'teacher';
+                      return (
+                        <tr key={m.id} className={`hover:bg-slate-50/70 transition-colors ${m.isActive === false ? 'opacity-60' : ''}`}>
+                          <td className="py-3 px-5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-slate-900">{m.name}</span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                                  isTeacher
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-sky-50 text-sky-700 border-sky-200'
+                                }`}
+                              >
+                                {isTeacher ? <GraduationCap className="w-3 h-3" /> : <Briefcase className="w-3 h-3" />}
+                                {isTeacher ? 'Teacher' : 'Staff'}
+                              </span>
+                            </div>
+                            {m.designation && (
+                              <div className="text-xs text-slate-500 mt-0.5">{m.designation}</div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => copyStaffCode(m.staffCode || m.id)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-200 font-mono text-[11px] font-semibold text-slate-800 cursor-pointer"
+                            >
+                              <span>{m.staffCode || '—'}</span>
+                              {copiedCode === (m.staffCode || m.id) ? (
+                                <Check className="w-3 h-3 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3 h-3 text-slate-400" />
+                              )}
+                            </button>
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap text-xs">
+                            <div className="text-slate-800 flex items-center gap-1.5">
+                              <Mail className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{m.email}</span>
+                            </div>
+                            <div className="text-slate-600 font-mono flex items-center gap-1.5 mt-0.5">
+                              <Smartphone className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{m.phoneNumber}</span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-xs">
+                            {(m.assignedExams || []).length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {(m.assignedExams || []).map(exId => (
+                                  <span
+                                    key={exId}
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200"
+                                  >
+                                    {EXAMS_LIST.find(e => e.id === exId)?.shortName || exId}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {(m.subjects || []).length > 0 && (
+                              <div className="text-[11px] text-slate-500 mt-1">{(m.subjects || []).join(', ')}</div>
+                            )}
+                            {(m.assignedExams || []).length === 0 && (m.subjects || []).length === 0 && (
+                              <span className="text-slate-400">All / Unspecified</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap text-xs">
+                            {matched ? (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  Registered
+                                </span>
+                                {canManageRoles && !alreadyAdmin && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => openGrantRoleForMatched(m, matched)}
+                                      className="text-[11px] font-semibold text-violet-700 hover:underline cursor-pointer"
+                                    >
+                                      + Assign admin role
+                                    </button>
+                                  </div>
+                                )}
+                                {alreadyAdmin && (
+                                  <div className="text-[10px] text-slate-500">Has panel role</div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Pending signup</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {canManageRoles ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStaffActive(m)}
+                                className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border cursor-pointer ${
+                                  m.isActive !== false
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                                }`}
+                              >
+                                {m.isActive !== false ? 'Active' : 'Inactive'}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-600">{m.isActive !== false ? 'Active' : 'Inactive'}</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-5 text-right whitespace-nowrap">
+                            {canManageRoles && (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditStaff(m)}
+                                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+                                  title="Edit"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteStaff(m)}
+                                  className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
+                                  title="Remove"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* ROLES & PERMISSIONS TAB */}
+      {sectionTab === 'roles' && (
+      <div className="space-y-6">
       {/* Header Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -851,8 +1354,11 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
           </table>
         </div>
       </section>
+      </div>
+      )}
 
       {/* Immutable Audit Log */}
+      {sectionTab === 'logs' && (
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200">
           <h2 className="text-base font-semibold text-slate-900">Audit log</h2>
@@ -899,6 +1405,168 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
           </div>
         )}
       </section>
+      )}
+
+      {/* Add / Edit Teacher or Staff Modal (Email + Phone) */}
+      {showStaffModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl overflow-hidden my-6">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  {editingStaffId ? 'Edit member' : `Add ${staffForm.category === 'teacher' ? 'Teacher' : 'Staff Member'}`}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  A unique {staffForm.category === 'teacher' ? 'PVT' : 'PVS'} ID code is assigned automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStaffModal(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveStaff} className="p-6 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                {(['teacher', 'staff'] as StaffCategory[]).map(cat => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setStaffForm(prev => ({ ...prev, category: cat }))}
+                    className={`py-2 rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                      staffForm.category === cat ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {cat === 'teacher' ? 'Teacher / Faculty' : 'Staff Member'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Full name *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={100}
+                    value={staffForm.name}
+                    onChange={e => setStaffForm(prev => ({ ...prev, name: e.target.value }))}
+                    placeholder="e.g. Dr. Ankit Verma"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Designation</label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={staffForm.designation}
+                    onChange={e => setStaffForm(prev => ({ ...prev, designation: e.target.value }))}
+                    placeholder={staffForm.category === 'teacher' ? 'e.g. Senior Physics Faculty' : 'e.g. Student Coordinator'}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Email address *</label>
+                  <input
+                    type="email"
+                    required
+                    maxLength={150}
+                    value={staffForm.email}
+                    onChange={e => setStaffForm(prev => ({ ...prev, email: e.target.value }))}
+                    placeholder="teacher@example.com"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Mobile number *</label>
+                  <input
+                    type="tel"
+                    required
+                    maxLength={20}
+                    value={staffForm.phoneNumber}
+                    onChange={e => setStaffForm(prev => ({ ...prev, phoneNumber: e.target.value }))}
+                    placeholder="9876543210 or +91..."
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              {staffForm.category === 'teacher' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Subjects <span className="font-normal text-slate-400">(comma-separated)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={staffForm.subjectsText}
+                    onChange={e => setStaffForm(prev => ({ ...prev, subjectsText: e.target.value }))}
+                    placeholder="Physics, Mechanics, Optics"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">Assigned Exams (optional)</label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {EXAMS_LIST.map(ex => {
+                    const checked = staffForm.assignedExams.includes(ex.id);
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => toggleStaffExam(ex.id)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-1 cursor-pointer ${
+                          checked
+                            ? 'bg-amber-50 border-amber-400 text-amber-900'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="truncate">{ex.shortName}</span>
+                        {checked && <Check className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={staffForm.isActive}
+                  onChange={e => setStaffForm(prev => ({ ...prev, isActive: e.target.checked }))}
+                  className="w-4 h-4 rounded border-slate-300 text-emerald-600"
+                />
+                Active member
+              </label>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStaffModal(false)}
+                  className="px-4 py-2 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingStaff}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg disabled:opacity-60 cursor-pointer"
+                >
+                  {savingStaff ? 'Saving...' : editingStaffId ? 'Save changes' : `Add ${staffForm.category}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Role Modal */}
       {showModal && (
@@ -1250,6 +1918,7 @@ export const AccessAndLogsManager: React.FC<AccessAndLogsManagerProps> = ({
                         { key: 'canEditContent', label: 'Create & edit tests, batches, PYQs & subjects' },
                         { key: 'canDeleteContent', label: 'Delete tests, batches & PYQs' },
                         { key: 'canHostLive', label: 'Host live classes & classroom polls' },
+                        { key: 'canManageTeachers', label: 'Manage batch teachers & faculty section' },
                         { key: 'canManageOrders', label: 'Approve / revoke orders & payments' },
                         { key: 'canManageStudents', label: 'View student directory & stats' },
                         { key: 'canManageXpLevels', label: 'Manage XP Hub levels & batch leagues' },

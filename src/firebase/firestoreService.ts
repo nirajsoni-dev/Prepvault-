@@ -48,6 +48,12 @@ export async function syncUserProfileToFirestore(user: User): Promise<void> {
     if (user.authProvider) {
       payload.authProvider = user.authProvider;
     }
+    if (user.adminUserCode) {
+      payload.adminUserCode = user.adminUserCode.trim().toUpperCase().slice(0, 32);
+    }
+    if (typeof user.registrationCompleted === 'boolean') {
+      payload.registrationCompleted = user.registrationCompleted;
+    }
     await setDoc(doc(db, 'users', user.id), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

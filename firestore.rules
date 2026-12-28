@@ -156,6 +156,37 @@ service cloud.firestore {
              ));
     }
 
+    function canManageTeachersExam(examId) {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               (adminDoc().role == 'exam_admin' && hasRequiredExamScope(examId)) ||
+               (hasCustomRole() && ('canManageTeachers' in customRoleDoc()) && customRoleDoc().canManageTeachers == true && customRoleDoc().isReadOnly == false && customRoleMatchesExam(examId))
+             ));
+    }
+
+    function hasActiveEnrollment(courseId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)) &&
+             (!('status' in get(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)).data) ||
+              get(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId)).data.status == 'active');
+    }
+
+    function isFreeCourse(courseId) {
+      return get(/databases/$(database)/documents/courses/$(courseId)).data.isFree == true ||
+             get(/databases/$(database)/documents/courses/$(courseId)).data.price <= 0;
+    }
+
+    function canAccessCourseItem(courseId, itemId) {
+      return isAdmin() || (
+        isSignedIn() &&
+        get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true && (
+          isFreeCourse(courseId) ||
+          hasActiveEnrollment(courseId) ||
+          get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isFreePreview == true
+        )
+      );
+    }
+
     function canManageScheduleExam(examId) {
       return isGlobalAdmin() ||
              (hasActiveAdminDoc() && (
@@ -306,13 +337,16 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.keys().hasAll(['id', 'name', 'email']) &&
              data.keys().hasOnly([
-               'id', 'name', 'email', 'phoneNumber', 'username', 'authProvider',
+               'id', 'adminUserCode', 'registrationCompleted',
+               'name', 'email', 'phoneNumber', 'username', 'authProvider',
                'selectedExam', 'classGrade', 'avatarUrl',
                'streakDays', 'testsAttempted', 'averageScore', 'accuracy',
                'joinedDate', 'xp', 'level', 'rankTitle', 'streakFreezes',
                'claimedDailyChest', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) &&
+             (!('adminUserCode' in data) || isValidStringBounds(data.adminUserCode, 0, 32)) &&
+             (!('registrationCompleted' in data) || data.registrationCompleted is bool) &&
              isValidStringBounds(data.name, 1, 100) &&
              isValidStringBounds(data.email, 0, 150) &&
              (!('phoneNumber' in data) || isValidStringBounds(data.phoneNumber, 0, 25)) &&
@@ -634,6 +668,22 @@ service cloud.firestore {
              (items.size() == 0 || (items[0] is string && items[0].size() <= 200));
     }
 
+    function isValidCourseTeachersList(items) {
+      return items is list &&
+             items.size() <= 15 &&
+             (items.size() == 0 || (
+               items[0] is map &&
+               items[0].keys().hasAll(['id', 'name', 'subject']) &&
+               items[0].keys().hasOnly([
+                 'id', 'name', 'subject', 'roleTitle', 'experience',
+                 'bio', 'photoUrl', 'scheduleNote', 'staffCode'
+               ]) &&
+               isValidStringBounds(items[0].id, 1, 64) &&
+               isValidStringBounds(items[0].name, 1, 100) &&
+               isValidStringBounds(items[0].subject, 1, 80)
+             ));
+    }
+
     function isValidCourse(data, courseId) {
       return data.keys().hasAll([
                'id', 'title', 'description', 'courseType', 'examId',
@@ -641,8 +691,9 @@ service cloud.firestore {
                'isPublished', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'id', 'title', 'description', 'courseType', 'examId', 'examIds', 'subjects',
+               'id', 'title', 'description', 'exploreDescription', 'courseType', 'examId', 'examIds', 'subjects', 'teachers',
                'price', 'originalPrice', 'isFree', 'durationLabel',
+               'classLevel', 'batchCode', 'batchOrder',
                'batchTag', 'teacherSubtitle', 'bannerUrl', 'upiId', 'couponCode',
                'couponDiscountPercent', 'enrollmentsEnabled',
                'highlights', 'isPublished', 'createdBy', 'createdAt', 'updatedAt'
@@ -650,14 +701,19 @@ service cloud.firestore {
              isValidId(data.id) && data.id == courseId &&
              isValidStringBounds(data.title, 2, 140) &&
              isValidStringBounds(data.description, 0, 600) &&
+             (!('exploreDescription' in data) || isValidStringBounds(data.exploreDescription, 0, 4000)) &&
              data.courseType is string && data.courseType in ['test-series', 'full-course', 'crash-course', 'revision', 'other'] &&
              isValidExamId(data.examId) &&
              (!('examIds' in data) || isValidExamIdsList(data.examIds)) &&
              (!('subjects' in data) || isValidCourseSubjectsList(data.subjects)) &&
+             (!('teachers' in data) || isValidCourseTeachersList(data.teachers)) &&
              data.price is number && data.price >= 0 && data.price <= 500000 &&
              (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 500000)) &&
              data.isFree is bool &&
              isValidStringBounds(data.durationLabel, 0, 60) &&
+             (!('classLevel' in data) || isValidStringBounds(data.classLevel, 0, 40)) &&
+             (!('batchCode' in data) || isValidStringBounds(data.batchCode, 0, 32)) &&
+             (!('batchOrder' in data) || (data.batchOrder is number && data.batchOrder >= 1 && data.batchOrder <= 99999)) &&
              (!('batchTag' in data) || isValidStringBounds(data.batchTag, 0, 40)) &&
              (!('teacherSubtitle' in data) || isValidStringBounds(data.teacherSubtitle, 0, 100)) &&
              (!('bannerUrl' in data) || isValidStringBounds(data.bannerUrl, 0, 500)) &&
@@ -679,7 +735,7 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'id', 'courseId', 'subject', 'title', 'orderIndex',
-               'summary', 'isPublished', 'updatedAt'
+               'summary', 'isFreePreview', 'isPublished', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == chapterId &&
              isValidId(data.courseId) && data.courseId == courseId &&
@@ -687,6 +743,7 @@ service cloud.firestore {
              isValidStringBounds(data.title, 2, 140) &&
              data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
              isValidStringBounds(data.summary, 0, 400) &&
+             (!('isFreePreview' in data) || data.isFreePreview is bool) &&
              data.isPublished is bool &&
              data.updatedAt is timestamp;
     }
@@ -702,7 +759,7 @@ service cloud.firestore {
                'resourceKind', 'options', 'correctAnswerText',
                'marks', 'negativeMarks', 'isLive', 'liveStatus', 'broadcastMode',
                'scheduledAt', 'teacherName', 'recordingUrl',
-               'isPublished', 'updatedAt'
+               'isFreePreview', 'isPublished', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == itemId &&
              isValidId(data.courseId) && data.courseId == courseId &&
@@ -725,6 +782,7 @@ service cloud.firestore {
              (!('scheduledAt' in data) || isValidStringBounds(data.scheduledAt, 0, 40)) &&
              (!('teacherName' in data) || isValidStringBounds(data.teacherName, 0, 100)) &&
              (!('recordingUrl' in data) || isValidStringBounds(data.recordingUrl, 0, 600)) &&
+             (!('isFreePreview' in data) || data.isFreePreview is bool) &&
              data.isPublished is bool &&
              data.updatedAt is timestamp;
     }
@@ -798,7 +856,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'id', 'courseId', 'itemId', 'hostUid', 'hostName',
                'sourceMode', 'isActive', 'viewerCount', 'micMuted',
-               'camOff', 'startedAt', 'endedAt', 'updatedAt'
+               'camOff', 'announcement', 'startedAt', 'endedAt', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == sessionId &&
              isValidId(data.courseId) && data.courseId == courseId &&
@@ -810,6 +868,7 @@ service cloud.firestore {
              data.viewerCount is number && data.viewerCount >= 0 && data.viewerCount <= 5000 &&
              data.micMuted is bool &&
              data.camOff is bool &&
+             (!('announcement' in data) || isValidStringBounds(data.announcement, 0, 240)) &&
              data.startedAt is timestamp &&
              (!('endedAt' in data) || data.endedAt is timestamp) &&
              data.updatedAt is timestamp;
@@ -937,7 +996,7 @@ service cloud.firestore {
                'requiresExamScope', 'canEditContent', 'canDeleteContent',
                'canManageOrders', 'canManageStudents', 'canManageXpLevels',
                'canManageSchedules', 'canManageAnnouncements', 'canHostLive',
-               'isReadOnly', 'createdBy', 'createdAt', 'updatedAt'
+               'canManageTeachers', 'isReadOnly', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == roleId &&
              isValidStringBounds(data.name, 2, 80) &&
@@ -959,6 +1018,7 @@ service cloud.firestore {
              data.canManageSchedules is bool &&
              data.canManageAnnouncements is bool &&
              data.canHostLive is bool &&
+             (!('canManageTeachers' in data) || data.canManageTeachers is bool) &&
              data.isReadOnly is bool &&
              isValidStringBounds(data.createdBy, 1, 128) &&
              data.createdAt is timestamp &&
@@ -1043,6 +1103,31 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidStaffMember(data, memberId) {
+      return data.keys().hasAll([
+               'id', 'staffCode', 'category', 'name', 'email', 'phoneNumber',
+               'isActive', 'addedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'staffCode', 'category', 'name', 'email', 'phoneNumber',
+               'designation', 'subjects', 'assignedExams',
+               'isActive', 'addedBy', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == memberId &&
+             isValidStringBounds(data.staffCode, 3, 32) &&
+             data.category is string && data.category in ['teacher', 'staff'] &&
+             isValidStringBounds(data.name, 1, 100) &&
+             isValidStringBounds(data.email, 3, 150) &&
+             isValidStringBounds(data.phoneNumber, 7, 25) &&
+             (!('designation' in data) || isValidStringBounds(data.designation, 0, 80)) &&
+             (!('subjects' in data) || (data.subjects is list && data.subjects.size() <= 10 && (data.subjects.size() == 0 || isValidCourseSubject(data.subjects[0])))) &&
+             (!('assignedExams' in data) || isValidAssignedExams(data.assignedExams)) &&
+             data.isActive is bool &&
+             isValidStringBounds(data.addedBy, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // 1. ADMINS ALLOWLIST (RBAC)
     // =========================================================================
@@ -1079,6 +1164,7 @@ service cloud.firestore {
                        isValidUser(incoming()) &&
                        incoming().id == existing().id && (
                          (isGlobalAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'adminUserCode', 'registrationCompleted',
                            'name', 'phoneNumber', 'username', 'authProvider',
                            'selectedExam', 'classGrade', 'avatarUrl',
                            'streakDays', 'testsAttempted', 'averageScore',
@@ -1086,6 +1172,7 @@ service cloud.firestore {
                            'streakFreezes', 'claimedDailyChest', 'updatedAt'
                          ])) ||
                          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'registrationCompleted',
                            'name', 'phoneNumber', 'username', 'authProvider',
                            'selectedExam', 'classGrade', 'avatarUrl',
                            'streakDays', 'testsAttempted', 'averageScore',
@@ -1365,19 +1452,25 @@ service cloud.firestore {
                        incoming().updatedAt == request.time;
       allow update: if isValidId(courseId) &&
                        isValidCourse(incoming(), courseId) &&
-                       canWriteCourseExam(existing().examId) &&
-                       canWriteCourseExam(incoming().examId) &&
                        incoming().id == existing().id &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt == request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'title', 'description', 'courseType', 'examId', 'examIds', 'subjects',
-                         'price', 'originalPrice', 'isFree', 'durationLabel',
-                         'batchTag', 'teacherSubtitle', 'bannerUrl', 'upiId', 'couponCode',
-                         'couponDiscountPercent', 'enrollmentsEnabled',
-                         'highlights', 'isPublished', 'updatedAt'
-                       ]);
+                       incoming().updatedAt == request.time && (
+                         (canWriteCourseExam(existing().examId) &&
+                          canWriteCourseExam(incoming().examId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'description', 'exploreDescription', 'courseType', 'examId', 'examIds', 'subjects', 'teachers',
+                            'price', 'originalPrice', 'isFree', 'durationLabel',
+                            'classLevel', 'batchCode', 'batchOrder',
+                            'batchTag', 'teacherSubtitle', 'bannerUrl', 'upiId', 'couponCode',
+                            'couponDiscountPercent', 'enrollmentsEnabled',
+                            'highlights', 'isPublished', 'updatedAt'
+                          ])) ||
+                         (canManageTeachersExam(existing().examId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'teachers', 'teacherSubtitle', 'updatedAt'
+                          ]))
+                       );
       allow delete: if isValidId(courseId) && canDeleteCourseExam(existing().examId);
 
       // Private Batch Notices (Readable ONLY by enrolled students or authorized admins)
@@ -1436,21 +1529,30 @@ service cloud.firestore {
                          incoming().courseId == existing().courseId &&
                          incoming().updatedAt == request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'subject', 'title', 'orderIndex', 'summary', 'isPublished', 'updatedAt'
+                           'subject', 'title', 'orderIndex', 'summary', 'isFreePreview', 'isPublished', 'updatedAt'
                          ]);
         allow delete: if isValidId(courseId) && isValidId(chapterId) &&
                          canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
       }
 
       // Chapter Items: Lectures, Notes, Resource Files, Practice Questions
+      // Strictly gated: on paid courses, non-enrolled students can only read isFreePreview == true items.
       match /items/{itemId} {
         allow get: if isValidId(courseId) && isValidId(itemId) && (
-          existing().isPublished == true ||
-          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
+          (existing().isPublished == true && (
+            isFreeCourse(courseId) ||
+            hasActiveEnrollment(courseId) ||
+            existing().isFreePreview == true
+          ))
         );
         allow list: if isValidId(courseId) && (
-          existing().isPublished == true ||
-          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
+          (existing().isPublished == true && (
+            isFreeCourse(courseId) ||
+            hasActiveEnrollment(courseId) ||
+            existing().isFreePreview == true
+          ))
         );
         allow create: if isValidId(courseId) && isValidId(itemId) &&
                          isValidCourseItem(incoming(), courseId, itemId) &&
@@ -1468,22 +1570,16 @@ service cloud.firestore {
                          'body', 'url', 'durationLabel', 'resourceKind', 'options',
                          'correctAnswerText', 'marks', 'negativeMarks',
                          'isLive', 'liveStatus', 'broadcastMode', 'scheduledAt', 'teacherName', 'recordingUrl',
-                         'isPublished', 'updatedAt'
+                         'isFreePreview', 'isPublished', 'updatedAt'
                        ]);
         allow delete: if isValidId(courseId) && isValidId(itemId) &&
                          canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
 
         // Real-time live class chat / student doubts (no PII stored)
         match /liveMessages/{messageId} {
-          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(messageId) && (
-            isAdmin() ||
-            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-          );
-          allow list: if isValidId(courseId) && isValidId(itemId) && (
-            isAdmin() ||
-            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-          );
-          allow create: if isSignedIn() &&
+          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(messageId) && canAccessCourseItem(courseId, itemId);
+          allow list: if isValidId(courseId) && isValidId(itemId) && canAccessCourseItem(courseId, itemId);
+          allow create: if canAccessCourseItem(courseId, itemId) &&
                            isValidId(courseId) && isValidId(itemId) && isValidId(messageId) &&
                            isValidLiveMessage(incoming(), courseId, itemId, messageId) &&
                            incoming().senderUid == request.auth.uid &&
@@ -1508,14 +1604,8 @@ service cloud.firestore {
 
         // Real-time classroom polls (Admin creates/closes; students vote)
         match /livePolls/{pollId} {
-          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && (
-            isAdmin() ||
-            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-          );
-          allow list: if isValidId(courseId) && isValidId(itemId) && (
-            isAdmin() ||
-            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-          );
+          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && canAccessCourseItem(courseId, itemId);
+          allow list: if isValidId(courseId) && isValidId(itemId) && canAccessCourseItem(courseId, itemId);
           allow create: if isAdmin() &&
                            isValidId(courseId) && isValidId(itemId) && isValidId(pollId) &&
                            isValidLivePoll(incoming(), courseId, itemId, pollId) &&
@@ -1534,21 +1624,15 @@ service cloud.firestore {
           allow delete: if isAdmin() && isValidId(courseId) && isValidId(itemId) && isValidId(pollId);
 
           match /votes/{voterUid} {
-            allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) && (
-              isAdmin() ||
-              (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-            );
-            allow list: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && (
-              isAdmin() ||
-              (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-            );
-            allow create: if isSignedIn() &&
+            allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) && canAccessCourseItem(courseId, itemId);
+            allow list: if isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && canAccessCourseItem(courseId, itemId);
+            allow create: if canAccessCourseItem(courseId, itemId) &&
                              isOwner(voterUid) &&
                              isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) &&
                              isValidPollVote(incoming(), voterUid) &&
                              incoming().votedAt == request.time &&
                              exists(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)/livePolls/$(pollId));
-            allow update: if isSignedIn() &&
+            allow update: if canAccessCourseItem(courseId, itemId) &&
                              isOwner(voterUid) &&
                              isValidId(courseId) && isValidId(itemId) && isValidId(pollId) && isValidId(voterUid) &&
                              isValidPollVote(incoming(), voterUid) &&
@@ -1563,14 +1647,8 @@ service cloud.firestore {
 
         // Native in-app live broadcast sessions & WebRTC peer signaling (no third-party meeting room)
         match /liveSessions/{sessionId} {
-          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && (
-            isAdmin() ||
-            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-          );
-          allow list: if isValidId(courseId) && isValidId(itemId) && (
-            isAdmin() ||
-            (isSignedIn() && get(/databases/$(database)/documents/courses/$(courseId)/items/$(itemId)).data.isPublished == true)
-          );
+          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && canAccessCourseItem(courseId, itemId);
+          allow list: if isValidId(courseId) && isValidId(itemId) && canAccessCourseItem(courseId, itemId);
           allow create: if isAdmin() &&
                            isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) &&
                            isValidLiveSession(incoming(), courseId, itemId, sessionId) &&
@@ -1588,7 +1666,7 @@ service cloud.firestore {
                            incoming().startedAt == existing().startedAt &&
                            incoming().updatedAt == request.time &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'sourceMode', 'isActive', 'viewerCount', 'micMuted', 'camOff', 'endedAt', 'updatedAt'
+                             'sourceMode', 'isActive', 'viewerCount', 'micMuted', 'camOff', 'announcement', 'endedAt', 'updatedAt'
                            ]);
           allow delete: if isAdmin() && isValidId(courseId) && isValidId(itemId) && isValidId(sessionId);
 
@@ -1597,7 +1675,7 @@ service cloud.firestore {
               isAdmin() || isOwner(viewerUid)
             );
             allow list: if isAdmin() && isValidId(courseId) && isValidId(itemId) && isValidId(sessionId);
-            allow create: if isSignedIn() &&
+            allow create: if canAccessCourseItem(courseId, itemId) &&
                              isOwner(viewerUid) &&
                              isValidId(courseId) && isValidId(itemId) && isValidId(sessionId) && isValidId(viewerUid) &&
                              isValidLivePeer(incoming(), viewerUid) &&
@@ -1816,7 +1894,7 @@ service cloud.firestore {
                          'requiresExamScope', 'canEditContent', 'canDeleteContent',
                          'canManageOrders', 'canManageStudents', 'canManageXpLevels',
                          'canManageSchedules', 'canManageAnnouncements', 'canHostLive',
-                         'isReadOnly', 'updatedAt'
+                         'canManageTeachers', 'isReadOnly', 'updatedAt'
                        ]);
       allow delete: if isSuperAdmin() && isValidId(roleId);
     }
@@ -1893,6 +1971,34 @@ service cloud.firestore {
                          'updatedAt'
                        ]);
       allow delete: if configId == 'testTabs' && isSuperAdmin();
+    }
+
+    // =========================================================================
+    // 16. TEACHERS & STAFF DIRECTORY (Email + Phone, PII isolated to Global Admins)
+    // =========================================================================
+    match /staffMembers/{memberId} {
+      allow get: if isValidId(memberId) && isGlobalAdmin();
+      allow list: if isGlobalAdmin();
+      allow create: if isGlobalAdmin() &&
+                       isValidId(memberId) &&
+                       isValidStaffMember(incoming(), memberId) &&
+                       incoming().addedBy == request.auth.uid &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
+      allow update: if isGlobalAdmin() &&
+                       isValidId(memberId) &&
+                       isValidStaffMember(incoming(), memberId) &&
+                       incoming().id == existing().id &&
+                       incoming().staffCode == existing().staffCode &&
+                       incoming().addedBy == existing().addedBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'category', 'name', 'email', 'phoneNumber',
+                         'designation', 'subjects', 'assignedExams',
+                         'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isGlobalAdmin() && isValidId(memberId);
     }
   }
 }

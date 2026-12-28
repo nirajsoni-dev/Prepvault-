@@ -57,6 +57,7 @@ function mapSessionDoc(
     viewerCount: Math.max(0, Number(data.viewerCount) || 0),
     micMuted: Boolean(data.micMuted),
     camOff: Boolean(data.camOff),
+    announcement: typeof data.announcement === 'string' ? data.announcement : undefined,
     startedAt: formatTs(data.startedAt),
     endedAt: formatTs(data.endedAt),
     updatedAt: formatTs(data.updatedAt),
@@ -136,7 +137,7 @@ export async function updateNativeLiveSession(
   courseId: string,
   itemId: string,
   sessionId: string,
-  updates: Partial<Pick<LiveBroadcastSession, 'sourceMode' | 'viewerCount' | 'micMuted' | 'camOff'>>
+  updates: Partial<Pick<LiveBroadcastSession, 'sourceMode' | 'viewerCount' | 'micMuted' | 'camOff' | 'announcement'>>
 ): Promise<void> {
   if (!courseId || !itemId || !sessionId) return;
   const path = `courses/${courseId}/items/${itemId}/liveSessions/${sessionId}`;
@@ -150,6 +151,9 @@ export async function updateNativeLiveSession(
     }
     if (updates.micMuted !== undefined) clean.micMuted = Boolean(updates.micMuted);
     if (updates.camOff !== undefined) clean.camOff = Boolean(updates.camOff);
+    if (updates.announcement !== undefined) {
+      clean.announcement = updates.announcement.trim().slice(0, 240);
+    }
     await updateDoc(
       doc(db, 'courses', courseId, 'items', itemId, 'liveSessions', sessionId),
       clean

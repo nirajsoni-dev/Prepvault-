@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Logo } from '../common/Logo';
 import { EXAMS_LIST } from '../../data/mockData';
 import { ExamType } from '../../types';
+import { STUDENT_CLASS_OPTIONS, isValidPhoneE164, normalizePhoneE164 } from '../../utils/identifiers';
 import authStudyEditorial from '../../assets/images/auth_study_editorial.jpg';
 import {
   Mail,
@@ -17,6 +18,9 @@ import {
   Smartphone,
   AtSign,
   KeyRound,
+  Copy,
+  Check,
+  ShieldCheck,
 } from 'lucide-react';
 
 type LoginMethodTab = 'otp' | 'password';
@@ -29,9 +33,13 @@ export const AuthScreens: React.FC = () => {
     signInWithGoogle,
     loginWithUsernameOrEmail,
     signupWithUsernameOrEmail,
+    completePhoneRegistration,
+    cancelPendingPhoneSignup,
+    pendingPhoneSignup,
     sendPasswordReset,
     sendMobileOtp,
     verifyMobileOtp,
+    resetMobileOtp,
     clearAuthError,
     isSyncingWithFirebase,
     firebaseAuthError,
@@ -51,14 +59,19 @@ export const AuthScreens: React.FC = () => {
   const [otpCode, setOtpCode] = useState('');
   const [otpDisplayName, setOtpDisplayName] = useState('');
   const [resendTimer, setResendTimer] = useState(0);
+  const [useVisibleRecaptcha, setUseVisibleRecaptcha] = useState(false);
+  const [suggestVisibleRecaptcha, setSuggestVisibleRecaptcha] = useState(false);
 
   // Signup state
   const [fullName, setFullName] = useState('');
   const [signupUsername, setSignupUsername] = useState('');
+  const [signupCountryCode, setSignupCountryCode] = useState('+91');
+  const [signupPhone, setSignupPhone] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [targetExam, setTargetExam] = useState<ExamType>(selectedExam || 'jee-main');
+  const [classGrade, setClassGrade] = useState<string>('Class 12');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
 
   // Forgot password state
@@ -67,6 +80,7 @@ export const AuthScreens: React.FC = () => {
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   useEffect(() => {
     if (resendTimer <= 0) return;
@@ -74,9 +88,35 @@ export const AuthScreens: React.FC = () => {
     return () => clearTimeout(t);
   }, [resendTimer]);
 
+  useEffect(() => {
+    return () => {
+      resetMobileOtp();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const normalizePhoneForCountry = (raw: string, code: string): string => {
+    let digits = raw.replace(/\D/g, '');
+    const codeDigits = code.replace(/\D/g, '');
+    // Strip accidental duplicated country code when user pastes e.g. +919876543210 or 919876543210
+    if (codeDigits && digits.startsWith(codeDigits) && digits.length > 10) {
+      digits = digits.slice(codeDigits.length);
+    }
+    // Strip leading trunk 0 for national format like 09876543210
+    if (code === '+91' && digits.length === 11 && digits.startsWith('0')) {
+      digits = digits.slice(1);
+    }
+    return digits;
+  };
+
   const switchScreen = (next: 'login' | 'signup' | 'forgot_password') => {
     setErrorMsg(null);
+    setSuggestVisibleRecaptcha(false);
     clearAuthError();
+    if (next !== 'login') {
+      resetMobileOtp();
+      setOtpSent(false);
+    }
     setCurrentScreen(next);
   };
 
@@ -98,21 +138,43 @@ export const AuthScreens: React.FC = () => {
     }
   };
 
-  const handleSendOtp = async (e?: React.FormEvent) => {
+  const handleSendOtp = async (e?: React.FormEvent, forceVisible?: boolean) => {
     e?.preventDefault();
-    const digits = phoneDigits.replace(/\D/g, '');
-    if (digits.length < 8 || digits.length > 13) {
-      setErrorMsg('Please enter a valid mobile number (e.g. 10 digits).');
+    const digits = normalizePhoneForCountry(phoneDigits, countryCode);
+    setPhoneDigits(digits);
+    if (countryCode === '+91' && digits.length !== 10) {
+      setErrorMsg('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    if (digits.length < 7 || digits.length > 12) {
+      setErrorMsg('Please enter a valid mobile number.');
       return;
     }
     setErrorMsg(null);
+    clearAuthError();
+    const visible = forceVisible ?? useVisibleRecaptcha;
+    const containerId = visible ? 'recaptcha-visible-slot' : 'recaptcha-container';
     const fullE164 = `${countryCode}${digits}`;
     try {
-      await sendMobileOtp(fullE164, 'recaptcha-container');
+      await sendMobileOtp(fullE164, containerId, { visible });
       setOtpSent(true);
       setOtpCode('');
+      setSuggestVisibleRecaptcha(false);
       setResendTimer(45);
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const shouldOfferVisible =
+        !visible &&
+        (code === 'auth/captcha-check-failed' ||
+          code === 'auth/invalid-app-credential' ||
+          code === 'auth/missing-app-credential' ||
+          code === 'auth/invalid-recaptcha-token' ||
+          code === 'auth/missing-recaptcha-token' ||
+          code === 'auth/internal-error' ||
+          code === 'auth/network-request-failed');
+      if (shouldOfferVisible) {
+        setSuggestVisibleRecaptcha(true);
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Could not send OTP.');
     }
   };
@@ -143,8 +205,34 @@ export const AuthScreens: React.FC = () => {
       setErrorMsg('Username must be 3–32 characters using letters, numbers, _, ., or -.');
       return;
     }
-    if (signupEmail.trim() && !signupEmail.includes('@')) {
+    if (signupEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signupEmail.trim())) {
       setErrorMsg('Please enter a valid email address or leave email blank.');
+      return;
+    }
+
+    if (pendingPhoneSignup) {
+      setErrorMsg(null);
+      try {
+        await completePhoneRegistration({
+          fullName,
+          username: cleanHandle,
+          email: signupEmail.trim() || undefined,
+          exam: targetExam,
+          classGrade,
+        });
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Could not complete registration.');
+      }
+      return;
+    }
+
+    const normalizedPhone = normalizePhoneE164(signupPhone, signupCountryCode);
+    if (signupCountryCode === '+91' && normalizePhoneForCountry(signupPhone, signupCountryCode).length !== 10) {
+      setErrorMsg('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (!isValidPhoneE164(normalizedPhone)) {
+      setErrorMsg('Please enter a valid mobile number.');
       return;
     }
     if (signupPassword.length < 6) {
@@ -161,8 +249,10 @@ export const AuthScreens: React.FC = () => {
         fullName,
         username: cleanHandle,
         email: signupEmail.trim() || undefined,
+        phoneNumber: normalizedPhone,
         password: signupPassword,
         exam: targetExam,
+        classGrade,
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not create account.');
@@ -201,7 +291,28 @@ export const AuthScreens: React.FC = () => {
           {displayError && (
             <div className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-rose-800 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{displayError}</span>
+              <div className="space-y-2 min-w-0 flex-1">
+                <p className="leading-relaxed">{displayError}</p>
+                {displayError.includes('not authorized') && typeof window !== 'undefined' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(window.location.hostname).then(() => {
+                        setCopiedDomain(true);
+                        setTimeout(() => setCopiedDomain(false), 2000);
+                      }).catch(() => {});
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-rose-200 hover:border-rose-300 rounded-lg text-[11px] font-mono font-semibold text-rose-900 cursor-pointer max-w-full"
+                  >
+                    {copiedDomain ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                    )}
+                    <span className="truncate">{copiedDomain ? 'Copied domain!' : window.location.hostname}</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -271,6 +382,8 @@ export const AuthScreens: React.FC = () => {
                   onClick={() => {
                     setLoginTab('password');
                     setErrorMsg(null);
+                    setSuggestVisibleRecaptcha(false);
+                    resetMobileOtp();
                     clearAuthError();
                   }}
                   className={`py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
@@ -287,8 +400,14 @@ export const AuthScreens: React.FC = () => {
               {/* MOBILE OTP TAB */}
               {loginTab === 'otp' && (
                 <div className="space-y-4">
+                  {/* Visible checkbox reCAPTCHA target when fallback is enabled */}
+                  <div
+                    id="recaptcha-visible-slot"
+                    className={useVisibleRecaptcha ? 'flex justify-center min-h-[78px]' : 'hidden'}
+                  />
+
                   {!otpSent ? (
-                    <form onSubmit={handleSendOtp} className="space-y-4">
+                    <form onSubmit={e => handleSendOtp(e)} className="space-y-4">
                       <div className="space-y-1.5">
                         <label className="block text-xs font-semibold text-slate-700">
                           Mobile number
@@ -311,8 +430,11 @@ export const AuthScreens: React.FC = () => {
                               type="tel"
                               inputMode="numeric"
                               value={phoneDigits}
-                              onChange={e => setPhoneDigits(e.target.value.replace(/[^\d]/g, '').slice(0, 12))}
-                              placeholder="9876543210"
+                              onChange={e => {
+                                const cleaned = normalizePhoneForCountry(e.target.value, countryCode);
+                                setPhoneDigits(cleaned.slice(0, countryCode === '+91' ? 10 : 12));
+                              }}
+                              placeholder={countryCode === '+91' ? '9876543210' : 'Mobile number'}
                               className="w-full pl-10 pr-4 py-2.5 text-sm font-mono bg-white border border-slate-200 rounded-xl focus:border-emerald-500 focus:outline-none text-slate-900"
                               required
                             />
@@ -323,6 +445,25 @@ export const AuthScreens: React.FC = () => {
                         </p>
                       </div>
 
+                      {suggestVisibleRecaptcha && !useVisibleRecaptcha && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUseVisibleRecaptcha(true);
+                            setSuggestVisibleRecaptcha(false);
+                            requestAnimationFrame(() => {
+                              requestAnimationFrame(() => {
+                                handleSendOtp(undefined, true);
+                              });
+                            });
+                          }}
+                          disabled={isSyncingWithFirebase}
+                          className="w-full py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          Verify with checkbox reCAPTCHA &amp; send OTP
+                        </button>
+                      )}
+
                       <button
                         type="submit"
                         disabled={isSyncingWithFirebase}
@@ -331,6 +472,22 @@ export const AuthScreens: React.FC = () => {
                         {isSyncingWithFirebase ? 'Sending OTP...' : 'Send OTP'}
                         <ArrowRight className="w-4 h-4" />
                       </button>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetMobileOtp();
+                            setUseVisibleRecaptcha(prev => !prev);
+                            setSuggestVisibleRecaptcha(false);
+                            setErrorMsg(null);
+                            clearAuthError();
+                          }}
+                          className="hover:text-slate-800 underline underline-offset-2 cursor-pointer"
+                        >
+                          {useVisibleRecaptcha ? 'Switch to invisible check' : 'Trouble? Use checkbox check'}
+                        </button>
+                      </div>
                     </form>
                   ) : (
                     <form onSubmit={handleVerifyOtp} className="space-y-4">
@@ -341,9 +498,11 @@ export const AuthScreens: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
+                            resetMobileOtp();
                             setOtpSent(false);
                             setOtpCode('');
                             setErrorMsg(null);
+                            clearAuthError();
                           }}
                           className="text-emerald-700 font-semibold hover:underline cursor-pointer"
                         >
@@ -358,6 +517,7 @@ export const AuthScreens: React.FC = () => {
                         <input
                           type="text"
                           inputMode="numeric"
+                          autoComplete="one-time-code"
                           maxLength={6}
                           value={otpCode}
                           onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -367,25 +527,16 @@ export const AuthScreens: React.FC = () => {
                         />
                       </div>
 
-                      <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Your name <span className="font-normal text-slate-400">(for new accounts)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={otpDisplayName}
-                          onChange={e => setOtpDisplayName(e.target.value)}
-                          placeholder="Optional"
-                          className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:border-emerald-500 focus:outline-none text-slate-900"
-                        />
-                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Existing users go straight to Home. New numbers continue to Create Account.
+                      </p>
 
                       <button
                         type="submit"
                         disabled={isSyncingWithFirebase}
                         className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
                       >
-                        {isSyncingWithFirebase ? 'Verifying...' : 'Verify & Sign In'}
+                        {isSyncingWithFirebase ? 'Verifying...' : 'Verify OTP'}
                         <ArrowRight className="w-4 h-4" />
                       </button>
 
@@ -395,7 +546,7 @@ export const AuthScreens: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleSendOtp()}
+                            onClick={() => handleSendOtp(undefined)}
                             disabled={isSyncingWithFirebase}
                             className="font-semibold text-emerald-700 hover:underline cursor-pointer"
                           >
@@ -491,25 +642,49 @@ export const AuthScreens: React.FC = () => {
             <div className="space-y-4">
               <div className="space-y-1">
                 <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900">
-                  Create account
+                  {pendingPhoneSignup ? 'Complete account' : 'Create account'}
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Pick a unique username and start preparing right away.
+                  {pendingPhoneSignup
+                    ? 'This mobile number is new. Fill in your details to finish setting up your profile.'
+                    : 'Register with your mobile number and start preparing right away.'}
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => signInWithGoogle()}
-                disabled={isSyncingWithFirebase}
-                className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold rounded-xl text-xs flex items-center justify-center gap-2.5 border border-slate-200 transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                <span>{isSyncingWithFirebase ? 'Connecting...' : 'Sign up with Google'}</span>
-              </button>
+              {pendingPhoneSignup ? (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2 text-emerald-900">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-emerald-700">Mobile verified via OTP</p>
+                      <p className="text-xs font-mono font-bold truncate">{pendingPhoneSignup.phoneNumber}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      cancelPendingPhoneSignup();
+                    }}
+                    className="text-[11px] font-semibold text-emerald-700 hover:underline shrink-0 cursor-pointer"
+                  >
+                    Change
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => signInWithGoogle()}
+                  disabled={isSyncingWithFirebase}
+                  className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold rounded-xl text-xs flex items-center justify-center gap-2.5 border border-slate-200 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span>{isSyncingWithFirebase ? 'Connecting...' : 'Sign up with Google'}</span>
+                </button>
+              )}
 
               <form onSubmit={handleSignupSubmit} className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Full name</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Full name *</label>
                   <div className="relative">
                     <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
@@ -523,9 +698,43 @@ export const AuthScreens: React.FC = () => {
                   </div>
                 </div>
 
+                {!pendingPhoneSignup && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Mobile number *</label>
+                    <div className="flex gap-2">
+                      <select
+                        value={signupCountryCode}
+                        onChange={e => setSignupCountryCode(e.target.value)}
+                        aria-label="Country code"
+                        className="w-20 px-2.5 py-2.5 text-sm font-mono bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                      >
+                        <option value="+91">+91</option>
+                        <option value="+1">+1</option>
+                        <option value="+44">+44</option>
+                        <option value="+971">+971</option>
+                      </select>
+                      <div className="relative flex-1">
+                        <Smartphone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          value={signupPhone}
+                          onChange={e => {
+                            const cleaned = normalizePhoneForCountry(e.target.value, signupCountryCode);
+                            setSignupPhone(cleaned.slice(0, signupCountryCode === '+91' ? 10 : 12));
+                          }}
+                          placeholder={signupCountryCode === '+91' ? '9876543210' : 'Mobile number'}
+                          className="w-full pl-10 pr-3 py-2.5 text-sm font-mono bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                          required
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Username <span className="font-normal text-slate-400">(lowercase, unique)</span>
+                    Username * <span className="font-normal text-slate-400">(lowercase, unique)</span>
                   </label>
                   <div className="relative">
                     <AtSign className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -558,79 +767,114 @@ export const AuthScreens: React.FC = () => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Target exam</label>
-                  <div className="relative">
-                    <GraduationCap className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Target exam</label>
+                    <div className="relative">
+                      <GraduationCap className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <select
+                        value={targetExam}
+                        onChange={e => setTargetExam(e.target.value as ExamType)}
+                        className="w-full pl-9 pr-2 py-2.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                      >
+                        {EXAMS_LIST.map(exam => (
+                          <option key={exam.id} value={exam.id}>
+                            {exam.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Class</label>
                     <select
-                      value={targetExam}
-                      onChange={e => setTargetExam(e.target.value as ExamType)}
-                      className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                      value={classGrade}
+                      onChange={e => setClassGrade(e.target.value)}
+                      className="w-full px-3 py-2.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                     >
-                      {EXAMS_LIST.map(exam => (
-                        <option key={exam.id} value={exam.id}>
-                          {exam.name}
+                      {STUDENT_CLASS_OPTIONS.map(cls => (
+                        <option key={cls} value={cls}>
+                          {cls}
                         </option>
                       ))}
                     </select>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
-                    <div className="relative">
+                {!pendingPhoneSignup && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Password *</label>
+                      <div className="relative">
+                        <input
+                          type={showSignupPassword ? 'text' : 'password'}
+                          value={signupPassword}
+                          onChange={e => setSignupPassword(e.target.value)}
+                          placeholder="Min 6 chars"
+                          className="w-full px-3 pr-9 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowSignupPassword(!showSignupPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          aria-label="Toggle password"
+                        >
+                          {showSignupPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Confirm *</label>
                       <input
                         type={showSignupPassword ? 'text' : 'password'}
-                        value={signupPassword}
-                        onChange={e => setSignupPassword(e.target.value)}
-                        placeholder="Min 6 chars"
-                        className="w-full px-3 pr-9 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
+                        value={confirmPassword}
+                        onChange={e => setConfirmPassword(e.target.value)}
+                        placeholder="Re-type"
+                        className="w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                         required
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowSignupPassword(!showSignupPassword)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                        aria-label="Toggle password"
-                      >
-                        {showSignupPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Confirm</label>
-                    <input
-                      type={showSignupPassword ? 'text' : 'password'}
-                      value={confirmPassword}
-                      onChange={e => setConfirmPassword(e.target.value)}
-                      placeholder="Re-type"
-                      className="w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
-                      required
-                    />
-                  </div>
-                </div>
+                )}
 
                 <button
                   type="submit"
                   disabled={isSyncingWithFirebase}
                   className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  {isSyncingWithFirebase ? 'Creating account...' : 'Create account'}
+                  {isSyncingWithFirebase
+                    ? (pendingPhoneSignup ? 'Saving profile...' : 'Creating account...')
+                    : (pendingPhoneSignup ? 'Complete registration' : 'Create account')}
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
 
-              <p className="text-center text-xs text-slate-500">
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchScreen('login')}
-                  className="font-semibold text-emerald-700 hover:underline cursor-pointer"
-                >
-                  Sign in
-                </button>
-              </p>
+              {!pendingPhoneSignup ? (
+                <p className="text-center text-xs text-slate-500">
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchScreen('login')}
+                    className="font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    Sign in
+                  </button>
+                </p>
+              ) : (
+                <p className="text-center text-xs text-slate-500">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      cancelPendingPhoneSignup();
+                    }}
+                    className="font-semibold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                  >
+                    Sign in with a different number
+                  </button>
+                </p>
+              )}
             </div>
           )}
 

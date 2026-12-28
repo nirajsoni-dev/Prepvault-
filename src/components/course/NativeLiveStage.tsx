@@ -25,10 +25,16 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Download,
   Eraser,
+  FlipHorizontal2,
+  Highlighter,
+  ImageDown,
   Maximize,
+  Megaphone,
   Mic,
   MicOff,
   Minimize,
@@ -36,14 +42,17 @@ import {
   PenTool,
   PictureInPicture2,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   Square,
   Trash2,
+  Undo2,
   Users,
   Video,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 
 interface NativeLiveStageProps {
@@ -137,11 +146,25 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
   const [lastRecordingUrl, setLastRecordingUrl] = useState<string | null>(null);
   const [hostSessionId, setHostSessionId] = useState<string | null>(null);
 
-  // Blackboard drawing state
+  // Host live studio polish state
+  const [mirrorCamera, setMirrorCamera] = useState(true);
+  const [micLevel, setMicLevel] = useState(0);
+  const [showBannerEditor, setShowBannerEditor] = useState(false);
+  const [bannerDraft, setBannerDraft] = useState('');
+  const [liveBanner, setLiveBanner] = useState('');
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioMeterRafRef = useRef<number | null>(null);
+
+  // Blackboard drawing & multi-page state
   const [penColor, setPenColor] = useState('#F8FAFC');
   const [penSize, setPenSize] = useState(4);
-  const [isEraser, setIsEraser] = useState(false);
+  const [boardTool, setBoardTool] = useState<'pen' | 'highlighter' | 'eraser'>('pen');
+  const [boardPageIndex, setBoardPageIndex] = useState(0);
+  const [boardPageCount, setBoardPageCount] = useState(1);
+  const [canUndo, setCanUndo] = useState(false);
   const boardCanvasRef = useRef<HTMLCanvasElement>(null);
+  const boardPagesRef = useRef<(ImageData | null)[]>([null]);
+  const boardUndoStackRef = useRef<ImageData[]>([]);
   const isDrawingRef = useRef(false);
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -282,8 +305,58 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
     }
   }, []);
 
+  // Stop audio level meter cleanly
+  const stopAudioMeter = useCallback(() => {
+    if (audioMeterRafRef.current !== null) {
+      window.cancelAnimationFrame(audioMeterRafRef.current);
+      audioMeterRafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setMicLevel(0);
+  }, []);
+
+  // Start lightweight Web Audio RMS level meter for host mic feedback
+  const startAudioMeter = useCallback(
+    (track: MediaStreamTrack | null) => {
+      stopAudioMeter();
+      if (!track || typeof window === 'undefined') return;
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      try {
+        const ctx = new AudioCtx();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        const source = ctx.createMediaStreamSource(new MediaStream([track]));
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        audioCtxRef.current = ctx;
+
+        const tick = () => {
+          if (!activeAudioTrackRef.current || !activeAudioTrackRef.current.enabled) {
+            setMicLevel(0);
+          } else {
+            analyser.getByteFrequencyData(data);
+            let sum = 0;
+            for (let i = 0; i < data.length; i += 1) sum += data[i];
+            const avg = sum / Math.max(1, data.length);
+            setMicLevel(Math.min(1, avg / 95));
+          }
+          audioMeterRafRef.current = window.requestAnimationFrame(tick);
+        };
+        audioMeterRafRef.current = window.requestAnimationFrame(tick);
+      } catch {
+        // Ignore blocked audio context
+      }
+    },
+    [stopAudioMeter]
+  );
+
   // Stop helper streams cleanly
   const stopHostMedia = useCallback(() => {
+    stopAudioMeter();
     [audioStreamRef, cameraStreamRef, screenStreamRef, boardStreamRef].forEach(ref => {
       ref.current?.getTracks().forEach(t => {
         try {
@@ -297,7 +370,7 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
     activeVideoTrackRef.current = null;
     activeAudioTrackRef.current = null;
     if (hostPreviewVideoRef.current) hostPreviewVideoRef.current.srcObject = null;
-  }, []);
+  }, [stopAudioMeter]);
 
   // Close all host peer connections
   const closeAllHostPeers = useCallback(() => {
@@ -515,6 +588,7 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
     setLastRecordingUrl(null);
     try {
       const audioTrack = await ensureAudioTrack(micMuted);
+      if (audioTrack) startAudioMeter(audioTrack);
       const videoTrack = await activateHostSource(sourceMode);
 
       const sessionId = await startNativeLiveSession(
@@ -536,6 +610,9 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
 
       if (recordLocally) {
         startLocalRecording(videoTrack, audioTrack);
+      }
+      if (liveBanner.trim()) {
+        updateNativeLiveSession(courseId, lecture.id, sessionId, { announcement: liveBanner.trim() });
       }
       onStatusChanged?.();
     } catch (err) {
@@ -888,10 +965,99 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
     };
   };
 
+  const saveCurrentBoardPage = () => {
+    const ctx = boardCanvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    try {
+      boardPagesRef.current[boardPageIndex] = ctx.getImageData(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+    } catch {
+      // Ignore canvas read failure
+    }
+  };
+
+  const restoreBoardPage = (targetIdx: number) => {
+    const ctx = boardCanvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    const saved = boardPagesRef.current[targetIdx];
+    if (saved) {
+      ctx.putImageData(saved, 0, 0);
+    } else {
+      paintBoardBackground(ctx);
+    }
+    boardUndoStackRef.current = [];
+    setCanUndo(false);
+  };
+
+  const handleSwitchBoardPage = (nextIdx: number) => {
+    if (nextIdx < 0 || nextIdx >= boardPagesRef.current.length || nextIdx === boardPageIndex) return;
+    saveCurrentBoardPage();
+    setBoardPageIndex(nextIdx);
+    restoreBoardPage(nextIdx);
+  };
+
+  const handleAddBoardPage = () => {
+    saveCurrentBoardPage();
+    if (boardPagesRef.current.length >= 20) return;
+    boardPagesRef.current.push(null);
+    const nextIdx = boardPagesRef.current.length - 1;
+    setBoardPageCount(boardPagesRef.current.length);
+    setBoardPageIndex(nextIdx);
+    restoreBoardPage(nextIdx);
+  };
+
+  const handleUndoBoard = () => {
+    const ctx = boardCanvasRef.current?.getContext('2d');
+    if (!ctx || boardUndoStackRef.current.length === 0) return;
+    const prev = boardUndoStackRef.current.pop();
+    if (prev) ctx.putImageData(prev, 0, 0);
+    setCanUndo(boardUndoStackRef.current.length > 0);
+  };
+
+  const handleDownloadBoardPng = () => {
+    const canvas = boardCanvasRef.current;
+    if (!canvas) return;
+    try {
+      const link = document.createElement('a');
+      link.download = `${lecture.title.replace(/[^a-zA-Z0-9_-]/g, '_')}_board_p${boardPageIndex + 1}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    } catch {
+      // Ignore export error
+    }
+  };
+
+  const handlePublishBanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = bannerDraft.trim().slice(0, 240);
+    setLiveBanner(text);
+    setShowBannerEditor(false);
+    if (hostSessionId) {
+      await updateNativeLiveSession(courseId, lecture.id, hostSessionId, { announcement: text });
+    }
+  };
+
+  const handleClearBanner = async () => {
+    setLiveBanner('');
+    setBannerDraft('');
+    setShowBannerEditor(false);
+    if (hostSessionId) {
+      await updateNativeLiveSession(courseId, lecture.id, hostSessionId, { announcement: '' });
+    }
+  };
+
   const handleBoardDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const pt = getBoardPoint(e);
     const canvas = boardCanvasRef.current;
-    if (!pt || !canvas) return;
+    const ctx = canvas?.getContext('2d');
+    if (!pt || !canvas || !ctx) return;
+    try {
+      const snap = ctx.getImageData(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+      boardUndoStackRef.current.push(snap);
+      if (boardUndoStackRef.current.length > 15) boardUndoStackRef.current.shift();
+      setCanUndo(true);
+    } catch {
+      // Ignore snapshot failure
+    }
     canvas.setPointerCapture(e.pointerId);
     isDrawingRef.current = true;
     lastPointRef.current = pt;
@@ -905,8 +1071,19 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = isEraser ? '#0B1220' : penColor;
-    ctx.lineWidth = isEraser ? penSize * 7 : penSize;
+    if (boardTool === 'eraser') {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#0B1220';
+      ctx.lineWidth = penSize * 7;
+    } else if (boardTool === 'highlighter') {
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = penColor;
+      ctx.lineWidth = penSize * 6;
+    } else {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = penColor;
+      ctx.lineWidth = penSize;
+    }
     ctx.beginPath();
     ctx.moveTo(lastPointRef.current.x, lastPointRef.current.y);
     ctx.lineTo(pt.x, pt.y);
@@ -916,13 +1093,24 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
   };
 
   const handleBoardUp = () => {
+    if (isDrawingRef.current) {
+      saveCurrentBoardPage();
+    }
     isDrawingRef.current = false;
     lastPointRef.current = null;
   };
 
   const handleClearBoard = () => {
     const ctx = boardCanvasRef.current?.getContext('2d');
-    if (ctx) paintBoardBackground(ctx);
+    if (!ctx) return;
+    try {
+      boardUndoStackRef.current.push(ctx.getImageData(0, 0, BOARD_WIDTH, BOARD_HEIGHT));
+      setCanUndo(true);
+    } catch {
+      // Ignore
+    }
+    paintBoardBackground(ctx);
+    saveCurrentBoardPage();
   };
 
   // Viewer media controls
@@ -982,7 +1170,7 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
               muted
               autoPlay
               playsInline
-              className={`w-full h-full object-contain ${sourceMode === 'camera' && camOff ? 'opacity-10' : ''}`}
+              className={`w-full h-full object-contain ${sourceMode === 'camera' && camOff ? 'opacity-10' : ''} ${sourceMode === 'camera' && mirrorCamera ? '-scale-x-100' : ''}`}
             />
           )}
 
@@ -1072,25 +1260,103 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
             )}
           </div>
 
+          {/* Live Announcement Ticker Preview (Host View) */}
+          {liveBanner && (
+            <div className="absolute bottom-3 left-3 right-3 z-10 px-3 py-1.5 rounded-xl bg-amber-500/95 text-slate-950 text-xs font-semibold flex items-center justify-between gap-2 shadow-lg">
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{liveBanner}</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleClearBanner}
+                className="p-0.5 rounded hover:bg-black/10 cursor-pointer shrink-0"
+                title="Clear ticker banner"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Banner Editor Popover */}
+          {showBannerEditor && (
+            <form
+              onSubmit={handlePublishBanner}
+              className="absolute bottom-14 left-3 right-3 sm:left-auto sm:w-96 z-30 p-3 rounded-xl bg-[#0F172A]/95 border border-white/20 backdrop-blur-md space-y-2 shadow-xl"
+            >
+              <div className="flex items-center justify-between text-xs font-semibold text-white">
+                <span>Live Ticker Announcement</span>
+                <button type="button" onClick={() => setShowBannerEditor(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <input
+                type="text"
+                maxLength={240}
+                value={bannerDraft}
+                onChange={e => setBannerDraft(e.target.value)}
+                placeholder="e.g. DPP #04 PDF uploaded in Resources tab!"
+                className="w-full h-9 px-3 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
+              />
+              <div className="flex items-center justify-end gap-2">
+                {liveBanner && (
+                  <button
+                    type="button"
+                    onClick={handleClearBanner}
+                    className="h-8 px-2.5 rounded-lg bg-white/10 text-slate-200 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold cursor-pointer"
+                >
+                  Show to Students
+                </button>
+              </div>
+            </form>
+          )}
+
           {/* Blackboard Drawing Palette (floating top-right when on Board) */}
           {sourceMode === 'board' && (
-            <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/75 border border-white/15 backdrop-blur-md">
+            <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center justify-end gap-1 px-2 py-1.5 rounded-xl bg-black/80 border border-white/15 backdrop-blur-md max-w-[calc(100%-24px)]">
               {BOARD_COLORS.map(c => (
                 <button
                   key={c.id}
                   type="button"
                   onClick={() => {
-                    setIsEraser(false);
+                    if (boardTool === 'eraser') setBoardTool('pen');
                     setPenColor(c.hex);
                   }}
                   title={c.label}
-                  className={`w-5 h-5 rounded-full cursor-pointer border-2 transition-transform ${
-                    !isEraser && penColor === c.hex ? 'border-white scale-110' : 'border-transparent'
+                  className={`w-4 h-4 rounded-full cursor-pointer border-2 transition-transform ${
+                    boardTool !== 'eraser' && penColor === c.hex ? 'border-white scale-110' : 'border-transparent'
                   }`}
                   style={{ backgroundColor: c.hex }}
                 />
               ))}
               <div className="w-px h-4 bg-white/20 mx-0.5" />
+              <button
+                type="button"
+                onClick={() => setBoardTool('pen')}
+                title="Pen"
+                className={`p-1 rounded-lg cursor-pointer ${
+                  boardTool === 'pen' ? 'bg-emerald-500 text-slate-950' : 'text-slate-200 hover:bg-white/15'
+                }`}
+              >
+                <PenTool className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setBoardTool('highlighter')}
+                title="Highlighter"
+                className={`p-1 rounded-lg cursor-pointer ${
+                  boardTool === 'highlighter' ? 'bg-amber-400 text-slate-950' : 'text-slate-200 hover:bg-white/15'
+                }`}
+              >
+                <Highlighter className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => setPenSize(s => (s === 4 ? 8 : s === 8 ? 2 : 4))}
@@ -1101,21 +1367,69 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setIsEraser(e => !e)}
+                onClick={() => setBoardTool(t => (t === 'eraser' ? 'pen' : 'eraser'))}
                 title="Eraser"
                 className={`p-1 rounded-lg cursor-pointer ${
-                  isEraser ? 'bg-amber-400 text-slate-900' : 'text-slate-200 hover:bg-white/15'
+                  boardTool === 'eraser' ? 'bg-rose-400 text-slate-950' : 'text-slate-200 hover:bg-white/15'
                 }`}
               >
                 <Eraser className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
+                disabled={!canUndo}
+                onClick={handleUndoBoard}
+                title="Undo last stroke"
+                className="p-1 rounded-lg text-slate-200 hover:bg-white/15 disabled:opacity-35 cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadBoardPng}
+                title="Save board page as PNG"
+                className="p-1 rounded-lg text-slate-200 hover:bg-white/15 cursor-pointer"
+              >
+                <ImageDown className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={handleClearBoard}
-                title="Clear board"
+                title="Clear current page"
                 className="p-1 rounded-lg text-slate-200 hover:bg-rose-600/80 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
+              </button>
+              <div className="w-px h-4 bg-white/20 mx-0.5" />
+              <button
+                type="button"
+                disabled={boardPageIndex === 0}
+                onClick={() => handleSwitchBoardPage(boardPageIndex - 1)}
+                title="Previous board page"
+                className="p-0.5 rounded text-slate-200 hover:bg-white/15 disabled:opacity-30 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-[10px] font-mono text-slate-200 px-0.5 tabular-nums">
+                {boardPageIndex + 1}/{boardPageCount}
+              </span>
+              <button
+                type="button"
+                disabled={boardPageIndex >= boardPageCount - 1}
+                onClick={() => handleSwitchBoardPage(boardPageIndex + 1)}
+                title="Next board page"
+                className="p-0.5 rounded text-slate-200 hover:bg-white/15 disabled:opacity-30 cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={boardPageCount >= 20}
+                onClick={handleAddBoardPage}
+                title="Add new board page"
+                className="p-1 rounded-lg text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-30 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -1147,12 +1461,20 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
             <button
               type="button"
               onClick={handleToggleMic}
-              className={`h-9 w-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+              className={`h-9 px-2 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
                 micMuted ? 'bg-rose-600/25 text-rose-300 border border-rose-500/40' : 'bg-white/10 text-white hover:bg-white/20'
               }`}
               title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
             >
               {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              {!micMuted && isBroadcasting && (
+                <span className="w-1.5 h-5 rounded-full bg-white/15 overflow-hidden flex items-end">
+                  <span
+                    className="w-full rounded-full bg-emerald-400 transition-all duration-75"
+                    style={{ height: `${Math.max(12, Math.round(micLevel * 100))}%` }}
+                  />
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1164,6 +1486,31 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
               title={camOff ? 'Turn camera on' : 'Turn camera off'}
             >
               {camOff ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+            </button>
+            {sourceMode === 'camera' && (
+              <button
+                type="button"
+                onClick={() => setMirrorCamera(m => !m)}
+                className={`h-9 w-9 rounded-lg hidden sm:flex items-center justify-center cursor-pointer transition-colors ${
+                  mirrorCamera ? 'bg-white/15 text-emerald-300' : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                }`}
+                title="Mirror camera preview"
+              >
+                <FlipHorizontal2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setBannerDraft(liveBanner);
+                setShowBannerEditor(s => !s);
+              }}
+              className={`h-9 w-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                liveBanner ? 'bg-amber-400 text-slate-950' : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+              title="Pin live announcement ticker"
+            >
+              <Megaphone className="w-4 h-4" />
             </button>
 
             <div className="w-px h-5 bg-white/15 mx-1" />
@@ -1339,7 +1686,7 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
       />
 
       {/* Top-Left Viewer Live HUD */}
-      <div className="absolute top-3 left-3 flex items-center gap-2 z-10">
+      <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2 z-10">
         <span className="h-7 px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm">
           <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
           LIVE
@@ -1348,12 +1695,32 @@ export const NativeLiveStage: React.FC<NativeLiveStageProps> = ({
           <Users className="w-3 h-3 text-emerald-400" />
           {activeSession?.viewerCount || 0}
         </span>
+        {viewerStatus === 'connected' && (
+          <span className="hidden sm:inline-flex h-7 px-2 rounded-lg bg-black/65 border border-emerald-400/30 text-emerald-300 text-[10px] font-semibold items-center gap-1 backdrop-blur-sm">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            HD Live
+          </span>
+        )}
         {activeSession?.sourceMode && (
           <span className="hidden sm:inline-flex h-7 px-2.5 rounded-lg bg-black/65 border border-white/15 text-slate-200 text-[11px] font-medium items-center backdrop-blur-sm">
             {SOURCE_LABELS[activeSession.sourceMode]}
           </span>
         )}
+        {activeSession?.micMuted && (
+          <span className="h-7 px-2 rounded-lg bg-black/70 border border-rose-400/40 text-rose-300 text-[10px] font-semibold inline-flex items-center gap-1 backdrop-blur-sm">
+            <MicOff className="w-3 h-3" />
+            Teacher muted
+          </span>
+        )}
       </div>
+
+      {/* Live Announcement Ticker Banner (Viewer View) */}
+      {activeSession?.announcement && (
+        <div className="absolute top-12 left-3 right-3 sm:right-auto sm:max-w-lg z-10 px-3 py-1.5 rounded-xl bg-amber-400/95 text-slate-950 text-xs font-semibold flex items-center gap-1.5 shadow-lg">
+          <Megaphone className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{activeSession.announcement}</span>
+        </div>
+      )}
 
       {/* Connecting / Reconnecting Overlay */}
       {viewerStatus !== 'connected' && (

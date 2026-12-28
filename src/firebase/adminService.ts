@@ -29,6 +29,7 @@ import {
   CourseChapter,
   CourseEnrollment,
   CourseItem,
+  CourseTeacher,
   CustomRoleDefinition,
   EnrollmentOrder,
   StudentNotice,
@@ -47,6 +48,8 @@ import {
   ManagedTopic,
   PyqQuestion,
   RoleAccent,
+  StaffCategory,
+  StaffMember,
   SubjectType,
   TestResult,
   TestTabsConfig,
@@ -58,6 +61,12 @@ import { EXAM_SCHEDULES } from '../data/examSchedules';
 import { toCourseSubjectId } from '../utils/courseMeta';
 import { sanitizeBannerValue } from '../utils/banners';
 import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
+import {
+  computeNextBatchCode,
+  generateStaffCode,
+  isValidPhoneE164,
+  normalizePhoneE164,
+} from '../utils/identifiers';
 import {
   DEFAULT_BATCH_XP_CONFIG,
   getEffectiveExamLevels,
@@ -251,7 +260,7 @@ export async function adminFetchUserResults(userId: string): Promise<TestResult[
 
 export async function adminUpdateUser(
   userId: string,
-  updates: Partial<Pick<User, 'name' | 'selectedExam' | 'classGrade' | 'streakDays' | 'xp' | 'level' | 'rankTitle' | 'streakFreezes'>>
+  updates: Partial<Pick<User, 'name' | 'selectedExam' | 'classGrade' | 'streakDays' | 'xp' | 'level' | 'rankTitle' | 'streakFreezes' | 'phoneNumber' | 'adminUserCode' | 'registrationCompleted'>>
 ): Promise<void> {
   const path = `users/${userId}`;
   try {
@@ -266,6 +275,18 @@ export async function adminUpdateUser(
     if (updates.level !== undefined) cleanPayload.level = Math.max(1, Math.min(500, Number(updates.level) || 1));
     if (updates.rankTitle !== undefined) cleanPayload.rankTitle = updates.rankTitle.trim().slice(0, 100);
     if (updates.streakFreezes !== undefined) cleanPayload.streakFreezes = Math.max(0, Math.min(100, Number(updates.streakFreezes) || 0));
+    if (updates.phoneNumber !== undefined) {
+      const trimmedPhone = updates.phoneNumber.trim();
+      cleanPayload.phoneNumber = trimmedPhone
+        ? normalizePhoneE164(trimmedPhone).slice(0, 20)
+        : '';
+    }
+    if (updates.adminUserCode !== undefined) {
+      cleanPayload.adminUserCode = updates.adminUserCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+    }
+    if (updates.registrationCompleted !== undefined) {
+      cleanPayload.registrationCompleted = Boolean(updates.registrationCompleted);
+    }
 
     await updateDoc(doc(db, 'users', userId), cleanPayload);
     await writeAuditLog('update_user', 'user', userId, `Updated student profile fields (${Object.keys(cleanPayload).filter(k => k !== 'updatedAt').join(', ')})`);
@@ -630,6 +651,30 @@ export async function adminFetchAllCourses(
   }
 }
 
+export function sanitizeCourseTeachers(raw?: CourseTeacher[]): CourseTeacher[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 15)
+    .map((t, idx) => {
+      const safePhoto = (t.photoUrl || '').trim().slice(0, 500);
+      const clean: CourseTeacher = {
+        id: (t.id || `t_${idx + 1}`).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `t_${idx + 1}`,
+        name: (t.name || '').trim().slice(0, 100),
+        subject: (t.subject || '').trim().slice(0, 80),
+      };
+      if (t.roleTitle && t.roleTitle.trim()) clean.roleTitle = t.roleTitle.trim().slice(0, 80);
+      if (t.experience && t.experience.trim()) clean.experience = t.experience.trim().slice(0, 60);
+      if (t.bio && t.bio.trim()) clean.bio = t.bio.trim().slice(0, 300);
+      if (safePhoto && isSafeHttpUrl(safePhoto)) clean.photoUrl = safePhoto;
+      if (t.scheduleNote && t.scheduleNote.trim()) clean.scheduleNote = t.scheduleNote.trim().slice(0, 100);
+      if (t.staffCode && t.staffCode.trim()) {
+        clean.staffCode = t.staffCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+      }
+      return clean;
+    })
+    .filter(t => t.name.length >= 1 && t.subject.length >= 1);
+}
+
 export async function adminSaveCourse(
   input: Omit<ManagedCourse, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
   existingId?: string
@@ -666,12 +711,28 @@ export async function adminSaveCourse(
     const primaryExamId: ExamType = safeExamIds[0] || input.examId || 'jee-main';
     const finalExamIds: ExamType[] = safeExamIds.length > 0 ? safeExamIds : [primaryExamId];
 
+    const classLevel = (input.classLevel || 'All').trim().slice(0, 40) || 'All';
+    let finalBatchCode = (input.batchCode || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 32);
+    let finalBatchOrder =
+      typeof input.batchOrder === 'number' && Number.isFinite(input.batchOrder)
+        ? Math.max(1, Math.min(99999, Math.round(input.batchOrder)))
+        : undefined;
+
+    if (!existingId && !finalBatchCode) {
+      const existingSnap = await getDocs(query(collection(db, 'courses'), limit(500)));
+      const existingList = existingSnap.docs.map(d => d.data() as ManagedCourse);
+      const next = computeNextBatchCode(primaryExamId, classLevel, existingList);
+      finalBatchCode = next.batchCode;
+      finalBatchOrder = next.batchOrder;
+    }
+
     const courseFields: Record<string, unknown> = {
       title: input.title.trim().slice(0, 140),
       description: (input.description || '').trim().slice(0, 600),
       courseType: input.courseType,
       examId: primaryExamId,
       examIds: finalExamIds,
+      classLevel,
       price,
       originalPrice,
       isFree: Boolean(input.isFree),
@@ -687,6 +748,18 @@ export async function adminSaveCourse(
       isPublished: Boolean(input.isPublished),
       updatedAt: serverTimestamp(),
     };
+    if (input.exploreDescription !== undefined) {
+      courseFields.exploreDescription = input.exploreDescription.trim().slice(0, 4000);
+    }
+    if (Array.isArray(input.teachers)) {
+      courseFields.teachers = sanitizeCourseTeachers(input.teachers);
+    }
+    if (finalBatchCode) {
+      courseFields.batchCode = finalBatchCode;
+    }
+    if (finalBatchOrder !== undefined) {
+      courseFields.batchOrder = finalBatchOrder;
+    }
 
     if (Array.isArray(input.subjects)) {
       courseFields.subjects = Array.from(
@@ -696,7 +769,7 @@ export async function adminSaveCourse(
 
     if (existingId) {
       await updateDoc(doc(db, 'courses', id), courseFields);
-      await writeAuditLog('update_course', 'course', id, `Updated course "${courseFields.title}"`);
+      await writeAuditLog('update_course', 'course', id, `Updated course "${courseFields.title}"${finalBatchCode ? ` [${finalBatchCode}]` : ''}`);
     } else {
       await setDoc(doc(db, 'courses', id), {
         id,
@@ -704,11 +777,41 @@ export async function adminSaveCourse(
         createdBy: uid.slice(0, 128),
         createdAt: serverTimestamp(),
       });
-      await writeAuditLog('create_course', 'course', id, `Created course "${courseFields.title}" (${finalExamIds.join(', ')})`);
+      await writeAuditLog('create_course', 'course', id, `Created course "${courseFields.title}"${finalBatchCode ? ` [${finalBatchCode}]` : ''} (${finalExamIds.join(', ')})`);
     }
     return id;
   } catch (error) {
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminUpdateCourseTeachers(
+  courseId: string,
+  teachers: CourseTeacher[],
+  teacherSubtitle?: string,
+  courseTitle = courseId
+): Promise<CourseTeacher[]> {
+  const path = `courses/${courseId}`;
+  const cleanTeachers = sanitizeCourseTeachers(teachers);
+  const payload: Record<string, unknown> = {
+    teachers: cleanTeachers,
+    updatedAt: serverTimestamp(),
+  };
+  if (teacherSubtitle !== undefined) {
+    payload.teacherSubtitle = teacherSubtitle.trim().slice(0, 100);
+  }
+  try {
+    await updateDoc(doc(db, 'courses', courseId), payload);
+    await writeAuditLog(
+      'update_course_teachers',
+      'course',
+      courseId,
+      `Updated faculty list (${cleanTeachers.length} teachers) for "${courseTitle}"`
+    );
+    return cleanTeachers;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
     throw error;
   }
 }
@@ -869,6 +972,7 @@ export async function adminSaveCourseChapter(
       title: input.title.trim().slice(0, 140),
       orderIndex: Math.max(1, Math.min(500, Math.round(Number(input.orderIndex) || 1))),
       summary: (input.summary || '').trim().slice(0, 400),
+      isFreePreview: Boolean(input.isFreePreview),
       isPublished: Boolean(input.isPublished),
       updatedAt: serverTimestamp(),
     };
@@ -886,6 +990,30 @@ export async function adminSaveCourseChapter(
     return chapterId;
   } catch (error) {
     handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminToggleChapterFreePreview(
+  courseId: string,
+  chapterId: string,
+  nextValue: boolean,
+  title: string
+): Promise<void> {
+  const path = `courses/${courseId}/chapters/${chapterId}`;
+  try {
+    await updateDoc(doc(db, 'courses', courseId, 'chapters', chapterId), {
+      isFreePreview: Boolean(nextValue),
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      'toggle_chapter_preview',
+      'chapter',
+      chapterId,
+      `${nextValue ? 'Unlocked preview' : 'Locked behind purchase'} for chapter "${title}"`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
     throw error;
   }
 }
@@ -923,6 +1051,7 @@ export async function adminSaveCourseItem(
       itemType: input.itemType,
       title: input.title.trim().slice(0, 160),
       orderIndex: Math.max(1, Math.min(500, Math.round(Number(input.orderIndex) || 1))),
+      isFreePreview: Boolean(input.isFreePreview),
       isPublished: Boolean(input.isPublished),
       updatedAt: serverTimestamp(),
     };
@@ -1000,6 +1129,30 @@ export async function adminSaveCourseItem(
   }
 }
 
+export async function adminToggleItemFreePreview(
+  courseId: string,
+  itemId: string,
+  nextValue: boolean,
+  title: string
+): Promise<void> {
+  const path = `courses/${courseId}/items/${itemId}`;
+  try {
+    await updateDoc(doc(db, 'courses', courseId, 'items', itemId), {
+      isFreePreview: Boolean(nextValue),
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      'toggle_item_preview',
+      'courseItem',
+      itemId,
+      `${nextValue ? 'Unlocked free preview' : 'Locked behind purchase'} for "${title}"`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
 export async function adminDeleteCourseItem(
   courseId: string,
   itemId: string,
@@ -1021,17 +1174,17 @@ export async function adminDeleteCourseItem(
 export function subscribeCourseItems(
   courseId: string,
   onUpdate: (items: CourseItem[]) => void,
-  maxRows = 300
+  maxRows = 300,
+  options?: { previewOnly?: boolean }
 ): Unsubscribe {
   if (!courseId || !ID_PATTERN.test(courseId)) {
     onUpdate([]);
     return () => {};
   }
-  const q = query(
-    collection(db, 'courses', courseId, 'items'),
-    where('isPublished', '==', true),
-    limit(maxRows)
-  );
+  const constraints = options?.previewOnly
+    ? [where('isPublished', '==', true), where('isFreePreview', '==', true), limit(maxRows)]
+    : [where('isPublished', '==', true), limit(maxRows)];
+  const q = query(collection(db, 'courses', courseId, 'items'), ...constraints);
   return onSnapshot(
     q,
     snap => {
@@ -1048,6 +1201,7 @@ export function subscribeCourseItems(
     },
     error => {
       console.debug('subscribeCourseItems fallback:', error);
+      onUpdate([]);
     }
   );
 }
@@ -2146,6 +2300,136 @@ export async function adminRevokeAdmin(adminUid: string, email: string): Promise
   }
 }
 
+// ============================================================================
+// TEACHERS & STAFF DIRECTORY (Email + Phone, Global Admin Only)
+// ============================================================================
+
+export async function adminFetchStaffMembers(maxRows = 200): Promise<StaffMember[]> {
+  const path = 'staffMembers';
+  try {
+    const q = query(collection(db, 'staffMembers'), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => {
+        const data = d.data();
+        return {
+          id: d.id,
+          staffCode: typeof data.staffCode === 'string' ? data.staffCode : '',
+          category: (data.category === 'teacher' ? 'teacher' : 'staff') as StaffCategory,
+          name: typeof data.name === 'string' ? data.name : '',
+          email: typeof data.email === 'string' ? data.email : '',
+          phoneNumber: typeof data.phoneNumber === 'string' ? data.phoneNumber : '',
+          designation: typeof data.designation === 'string' ? data.designation : '',
+          subjects: Array.isArray(data.subjects) ? data.subjects : [],
+          assignedExams: Array.isArray(data.assignedExams) ? data.assignedExams : [],
+          isActive: data.isActive !== false,
+          addedBy: typeof data.addedBy === 'string' ? data.addedBy : '',
+          createdAt: formatTimestamp(data.createdAt),
+          updatedAt: formatTimestamp(data.updatedAt),
+        } as StaffMember;
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function adminSaveStaffMember(
+  input: {
+    category: StaffCategory;
+    name: string;
+    email: string;
+    phoneNumber: string;
+    designation?: string;
+    subjects?: string[];
+    assignedExams?: ExamType[];
+    isActive?: boolean;
+    staffCode?: string;
+  },
+  existingId?: string
+): Promise<string> {
+  const actorUid = auth.currentUser?.uid;
+  if (!actorUid) throw new Error('Must be signed in as global admin.');
+
+  const cleanName = input.name.trim().slice(0, 100);
+  if (!cleanName) throw new Error('Full name is required.');
+
+  const cleanEmail = input.email.trim().toLowerCase().slice(0, 150);
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+
+  const normalizedPhone = normalizePhoneE164(input.phoneNumber.trim());
+  if (!isValidPhoneE164(normalizedPhone)) {
+    throw new Error('Please enter a valid 10-digit mobile number (or E.164 format with country code).');
+  }
+
+  const validExams: ExamType[] = ['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'];
+  const cleanExams = Array.from(
+    new Set((input.assignedExams || []).filter((ex): ex is ExamType => validExams.includes(ex)))
+  ).slice(0, 7);
+  const cleanSubjects = Array.from(
+    new Set((input.subjects || []).map(s => s.trim().slice(0, 40)).filter(Boolean))
+  ).slice(0, 10);
+
+  const memberId = existingId ? sanitizeId(existingId, 'staff') : generateSafeId(input.category === 'teacher' ? 'tch' : 'stf');
+  const path = `staffMembers/${memberId}`;
+
+  try {
+    const basePayload = {
+      category: input.category,
+      name: cleanName,
+      email: cleanEmail,
+      phoneNumber: normalizedPhone.slice(0, 20),
+      designation: (input.designation || '').trim().slice(0, 80),
+      subjects: cleanSubjects,
+      assignedExams: cleanExams,
+      isActive: input.isActive !== false,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingId) {
+      await updateDoc(doc(db, 'staffMembers', memberId), basePayload);
+      await writeAuditLog(
+        'update_staff',
+        'staff',
+        memberId,
+        `Updated ${input.category} "${cleanName}" (${cleanEmail} / ${normalizedPhone})`
+      );
+    } else {
+      const staffCode = (input.staffCode || '').trim().toUpperCase() || generateStaffCode(input.category);
+      await setDoc(doc(db, 'staffMembers', memberId), {
+        id: memberId,
+        staffCode: staffCode.slice(0, 32),
+        ...basePayload,
+        addedBy: actorUid.slice(0, 128),
+        createdAt: serverTimestamp(),
+      });
+      await writeAuditLog(
+        'create_staff',
+        'staff',
+        memberId,
+        `Added ${input.category} "${cleanName}" [${staffCode}] (${cleanEmail} / ${normalizedPhone})`
+      );
+    }
+    return memberId;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteStaffMember(memberId: string, name: string, category: StaffCategory): Promise<void> {
+  const path = `staffMembers/${memberId}`;
+  try {
+    await deleteDoc(doc(db, 'staffMembers', memberId));
+    await writeAuditLog('delete_staff', 'staff', memberId, `Removed ${category} "${name}"`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function adminFetchAuditLogs(maxRows = 50): Promise<AuditLog[]> {
   const path = 'auditLogs';
   try {
@@ -3153,6 +3437,7 @@ export async function adminSaveCustomRole(
     canManageSchedules: input.isReadOnly ? false : Boolean(input.canManageSchedules),
     canManageAnnouncements: input.isReadOnly ? false : Boolean(input.canManageAnnouncements),
     canHostLive: input.isReadOnly ? false : Boolean(input.canHostLive),
+    canManageTeachers: input.isReadOnly ? false : Boolean(input.canManageTeachers),
     isReadOnly: Boolean(input.isReadOnly),
     updatedAt: serverTimestamp(),
   };

@@ -87,6 +87,11 @@ import {
 } from '../firebase/adminService';
 import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
 import {
+  generateAdminUserCode,
+  isValidPhoneE164,
+  normalizePhoneE164,
+} from '../utils/identifiers';
+import {
   BUILTIN_DEFAULT_XP_LEVELS,
   getEffectiveExamLevels,
   resolveLevelWithMaintenance,
@@ -120,7 +125,13 @@ function formatFirebaseAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
   switch (code) {
     case 'auth/operation-not-allowed':
-      return 'This sign-in method is not enabled in Firebase Console yet. Please enable Phone / Email-Password sign-in in Authentication → Sign-in method.';
+      return 'Phone OTP sign-in is disabled in Firebase Console. Enable it under Authentication → Sign-in method → Phone.';
+    case 'auth/unauthorized-domain':
+      return `This domain (${typeof window !== 'undefined' ? window.location.hostname : 'current domain'}) is not authorized for Firebase sign-in. Add it in Firebase Console → first-display-vvxch → Authentication → Settings → Authorized domains.`;
+    case 'auth/billing-not-enabled':
+      return 'Real SMS OTP requires Blaze billing in Firebase Console. For testing without billing, add test phone numbers under Authentication → Sign-in method → Phone → Phone numbers for testing.';
+    case 'auth/quota-exceeded':
+      return 'Daily SMS OTP quota has been exceeded for this Firebase project. Please try again later or check Firebase Console quota.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -132,21 +143,39 @@ function formatFirebaseAuthError(err: unknown): string {
     case 'auth/invalid-email':
       return 'Please enter a valid username (3–32 chars: letters, numbers, _, ., -) or email address.';
     case 'auth/invalid-phone-number':
-      return 'Please enter a valid phone number with country code (e.g. +919876543210).';
+    case 'auth/missing-phone-number':
+      return 'Invalid mobile number format. Enter a valid number with country code (e.g. +919876543210).';
     case 'auth/invalid-verification-code':
+    case 'auth/missing-verification-code':
       return 'Invalid OTP code. Please check the 6-digit code and try again.';
     case 'auth/code-expired':
+    case 'auth/session-expired':
       return 'OTP has expired. Please request a new OTP.';
     case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a few minutes and try again.';
-    case 'auth/billing-not-enabled':
-      return 'SMS OTP requires Blaze billing enabled in Firebase Console (or configure test phone numbers in Authentication → Sign-in method → Phone).';
+      return 'Too many OTP requests from this device or number. Please wait a few minutes and try again.';
     case 'auth/captcha-check-failed':
-      return 'reCAPTCHA verification failed. Please reload the page and try again.';
+    case 'auth/invalid-recaptcha-token':
+    case 'auth/missing-recaptcha-token':
+      return 'reCAPTCHA verification failed. Please retry using the "Verify with checkbox" option below.';
+    case 'auth/recaptcha-not-enabled':
+      return 'reCAPTCHA is not enabled for Phone Auth in Firebase Console.';
+    case 'auth/invalid-app-credential':
+    case 'auth/missing-app-credential':
+    case 'auth/app-not-authorized':
+      return 'Firebase app verification failed (auth/invalid-app-credential). Make sure Phone Auth is enabled, this domain is in Authorized domains, and retry with checkbox reCAPTCHA.';
+    case 'auth/network-request-failed':
+      return 'Network error while contacting Firebase Auth. Please check your internet connection (or ad-blocker blocking Google reCAPTCHA) and try again.';
+    case 'auth/web-storage-unsupported':
+      return 'Browser storage is blocked. Allow cookies/storage for this site or open outside restricted mode.';
     case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
       return 'Sign-in window was closed before completing login.';
-    default:
-      return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+    case 'auth/internal-error':
+      return 'Firebase Auth returned an internal error. Verify Phone sign-in is enabled and this domain is authorized in Firebase Console.';
+    default: {
+      const base = err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      return code ? `${base} (${code})` : base;
+    }
   }
 }
 
@@ -169,6 +198,7 @@ interface AppContextType {
   isFirebaseConnected: boolean;
   isSyncingWithFirebase: boolean;
   firebaseAuthError: string | null;
+  pendingPhoneSignup: { uid: string; phoneNumber: string } | null;
   isAuthReady: boolean;
   isAdmin: boolean;
   adminRole: AdminRole | null;
@@ -217,12 +247,27 @@ interface AppContextType {
     fullName: string;
     username: string;
     email?: string;
+    phoneNumber: string;
     password: string;
     exam: ExamType;
+    classGrade?: string;
   }) => Promise<void>;
+  completePhoneRegistration: (input: {
+    fullName: string;
+    username: string;
+    email?: string;
+    exam: ExamType;
+    classGrade?: string;
+  }) => Promise<void>;
+  cancelPendingPhoneSignup: () => void;
   sendPasswordReset: (identifier: string) => Promise<void>;
-  sendMobileOtp: (phoneE164: string, recaptchaContainerId: string) => Promise<void>;
-  verifyMobileOtp: (code: string, displayName?: string) => Promise<void>;
+  sendMobileOtp: (
+    phoneE164: string,
+    recaptchaContainerId: string,
+    options?: { visible?: boolean }
+  ) => Promise<void>;
+  verifyMobileOtp: (code: string, displayName?: string) => Promise<'home' | 'signup'>;
+  resetMobileOtp: () => void;
   clearAuthError: () => void;
   claimDailyChallenge: (challengeId: string) => { xp: number; bonus?: string } | null;
   claimDailyChest: () => { xp: number; bonus: string } | null;
@@ -408,6 +453,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [isFirebaseConnected, setIsFirebaseConnected] = useState(false);
   const [isSyncingWithFirebase, setIsSyncingWithFirebase] = useState(false);
   const [firebaseAuthError, setFirebaseAuthError] = useState<string | null>(null);
+  const [pendingPhoneSignup, setPendingPhoneSignup] = useState<{ uid: string; phoneNumber: string } | null>(null);
 
   const dismissRewardNotification = () => setLatestRewardNotification(null);
 
@@ -564,12 +610,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           });
 
           // Fetch existing user doc from Firestore
+          const providerId = fbUser.providerData?.[0]?.providerId || '';
+          const isPhoneOnlyUser = providerId === 'phone' || (!fbUser.email && Boolean(fbUser.phoneNumber));
           const cloudProfile = await fetchUserProfileFromFirestore(fbUser.uid);
-          if (cloudProfile) {
+          const isIncompletePhoneProfile =
+            isPhoneOnlyUser &&
+            (!cloudProfile || cloudProfile.registrationCompleted === false);
+
+          if (cloudProfile && !isIncompletePhoneProfile) {
+            setPendingPhoneSignup(null);
             setCurrentUser(cloudProfile);
+          } else if (isIncompletePhoneProfile) {
+            // New mobile-OTP user: do NOT create a placeholder doc — transfer to Create Account
+            setPendingPhoneSignup({
+              uid: fbUser.uid,
+              phoneNumber: fbUser.phoneNumber || cloudProfile?.phoneNumber || '',
+            });
+            setCurrentUser(null);
+            setCurrentScreen('signup');
+            return;
           } else {
-            // First time Firebase login: initialize Firestore profile at zero
-            const providerId = fbUser.providerData?.[0]?.providerId || '';
+            // First time Google / Email Firebase login: initialize Firestore profile with unique internal Admin ID
             const derivedProvider: User['authProvider'] =
               providerId === 'phone' ? 'phone' : providerId === 'password' ? 'password' : 'google';
             const fallbackName =
@@ -579,6 +640,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               'Student Aspirant';
             const newProfile: User = {
               id: fbUser.uid,
+              adminUserCode: generateAdminUserCode(),
+              registrationCompleted: true,
               name: fallbackName,
               email: fbUser.email || '',
               phoneNumber: fbUser.phoneNumber || undefined,
@@ -633,6 +696,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setIsAdmin(false);
         setAdminRole(null);
         setAdminScope({ role: null, assignedExams: [], isActive: false });
+        setPendingPhoneSignup(null);
         setStudentNotices([]);
         setIsAuthReady(true);
       }
@@ -699,8 +763,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (!profile) {
         profile = {
           id: fbUser.uid,
+          adminUserCode: generateAdminUserCode(),
+          registrationCompleted: true,
           name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Student Aspirant',
           email: fbUser.email || '',
+          authProvider: 'google',
           selectedExam: selectedExam || 'jee-main',
           classGrade: 'Class 12',
           avatarUrl: fbUser.photoURL || '',
@@ -717,6 +784,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         };
         await syncUserProfileToFirestore(profile);
       }
+      setPendingPhoneSignup(null);
       setCurrentUser(profile);
       const [cloudResults, cloudEnrollments, cloudTasks] = await Promise.all([
         fetchTestResultsFromFirestore(fbUser.uid),
@@ -737,7 +805,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setActiveTab('home');
       }
     } catch (err: unknown) {
-      console.error('Google sign in error:', err);
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/unauthorized-domain' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/popup-blocked'
+      ) {
+        console.warn('Google sign in blocked/cancelled:', code);
+      } else {
+        console.error('Google sign in error:', err);
+      }
       setFirebaseAuthError(formatFirebaseAuthError(err));
     } finally {
       setIsSyncingWithFirebase(false);
@@ -755,6 +833,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         (providerId === 'phone' ? 'phone' : providerId === 'password' ? 'password' : 'google');
       profile = {
         id: fbUser.uid,
+        adminUserCode: fallbackOverrides?.adminUserCode || generateAdminUserCode(),
+        registrationCompleted: fallbackOverrides?.registrationCompleted ?? true,
         name:
           fallbackOverrides?.name ||
           fbUser.displayName ||
@@ -766,7 +846,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         username: fallbackOverrides?.username,
         authProvider,
         selectedExam: fallbackOverrides?.selectedExam || selectedExam || 'jee-main',
-        classGrade: 'Class 12',
+        classGrade: fallbackOverrides?.classGrade || 'Class 12',
         avatarUrl: fbUser.photoURL || '',
         streakDays: 0,
         testsAttempted: 0,
@@ -780,7 +860,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         claimedDailyChest: false,
       };
       await syncUserProfileToFirestore(profile);
+    } else if (fallbackOverrides?.registrationCompleted && profile.registrationCompleted === false) {
+      profile = {
+        ...profile,
+        ...fallbackOverrides,
+        id: fbUser.uid,
+        adminUserCode: profile.adminUserCode || fallbackOverrides.adminUserCode || generateAdminUserCode(),
+        registrationCompleted: true,
+      };
+      await syncUserProfileToFirestore(profile);
     }
+    setPendingPhoneSignup(null);
     setCurrentUser(profile);
     if (profile.selectedExam) {
       setSelectedExamState(profile.selectedExam);
@@ -827,16 +917,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     fullName: string;
     username: string;
     email?: string;
+    phoneNumber: string;
     password: string;
     exam: ExamType;
+    classGrade?: string;
   }) => {
     setFirebaseAuthError(null);
     const cleanName = input.fullName.trim();
     const cleanUsername = normalizeUsername(input.username);
     const cleanEmail = input.email?.trim().toLowerCase() || '';
+    const normalizedPhone = normalizePhoneE164(input.phoneNumber.trim());
 
     if (!cleanName) {
       const msg = 'Please enter your full name.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    if (!isValidPhoneE164(normalizedPhone)) {
+      const msg = 'Please enter a valid 10-digit mobile number.';
       setFirebaseAuthError(msg);
       throw new Error(msg);
     }
@@ -871,11 +969,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
       setSelectedExamState(input.exam);
       await hydrateUserSession(cred.user, {
+        adminUserCode: generateAdminUserCode(),
+        registrationCompleted: true,
         name: cleanName,
         email: cleanEmail || authEmail,
+        phoneNumber: normalizedPhone,
         username: cleanUsername,
         authProvider: 'password',
         selectedExam: input.exam,
+        classGrade: input.classGrade || 'Class 12',
       });
       setCurrentScreen('main');
       setActiveTab('home');
@@ -886,6 +988,88 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } finally {
       setIsSyncingWithFirebase(false);
     }
+  };
+
+  const completePhoneRegistration = async (input: {
+    fullName: string;
+    username: string;
+    email?: string;
+    exam: ExamType;
+    classGrade?: string;
+  }) => {
+    setFirebaseAuthError(null);
+    const fbUser = auth.currentUser;
+    if (!fbUser) {
+      const msg = 'Your OTP session expired. Please verify your mobile number again.';
+      setFirebaseAuthError(msg);
+      setPendingPhoneSignup(null);
+      setCurrentScreen('login');
+      throw new Error(msg);
+    }
+
+    const cleanName = input.fullName.trim();
+    const cleanUsername = normalizeUsername(input.username);
+    const cleanEmail = input.email?.trim().toLowerCase() || '';
+    const verifiedPhone = fbUser.phoneNumber || pendingPhoneSignup?.phoneNumber || '';
+
+    if (!cleanName) {
+      const msg = 'Please enter your full name.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    if (!/^[a-z0-9_.-]{3,32}$/.test(cleanUsername)) {
+      const msg = 'Username must be 3–32 characters (letters, numbers, _, ., - only).';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const msg = 'Please enter a valid email address or leave email blank.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+
+    setIsSyncingWithFirebase(true);
+    try {
+      const available = await checkUsernameAvailable(cleanUsername);
+      if (!available) {
+        const msg = 'That username is already taken. Please choose another.';
+        setFirebaseAuthError(msg);
+        throw new Error(msg);
+      }
+
+      await updateProfile(fbUser, { displayName: cleanName }).catch(() => {});
+      await reserveUsernameHandle(cleanUsername, fbUser.uid).catch(err =>
+        console.debug('Username reservation skipped:', err)
+      );
+      setSelectedExamState(input.exam);
+      await hydrateUserSession(fbUser, {
+        adminUserCode: generateAdminUserCode(),
+        registrationCompleted: true,
+        name: cleanName,
+        email: cleanEmail,
+        phoneNumber: verifiedPhone || undefined,
+        username: cleanUsername,
+        authProvider: 'phone',
+        selectedExam: input.exam,
+        classGrade: input.classGrade || 'Class 12',
+      });
+      setPendingPhoneSignup(null);
+      setCurrentScreen('main');
+      setActiveTab('home');
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    } finally {
+      setIsSyncingWithFirebase(false);
+    }
+  };
+
+  const cancelPendingPhoneSignup = () => {
+    setPendingPhoneSignup(null);
+    fbSignOut(auth).catch(() => {});
+    setCurrentUser(null);
+    setCurrentScreen('login');
   };
 
   const sendPasswordReset = async (identifier: string) => {
@@ -908,48 +1092,93 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const sendMobileOtp = async (phoneE164: string, recaptchaContainerId: string) => {
+  const cleanupRecaptcha = (containerId?: string) => {
+    if (recaptchaRef.current) {
+      try {
+        recaptchaRef.current.clear();
+      } catch {
+        // ignore cleanup failure
+      }
+      recaptchaRef.current = null;
+    }
+    if (typeof document !== 'undefined' && containerId) {
+      const host = document.getElementById(containerId);
+      if (host) host.innerHTML = '';
+    }
+  };
+
+  const resetMobileOtp = () => {
+    otpConfirmationRef.current = null;
+    cleanupRecaptcha('recaptcha-container');
+    cleanupRecaptcha('recaptcha-visible-slot');
+  };
+
+  const sendMobileOtp = async (
+    phoneE164: string,
+    recaptchaContainerId: string,
+    options?: { visible?: boolean }
+  ) => {
     setFirebaseAuthError(null);
-    const cleanPhone = phoneE164.replace(/\s+/g, '');
+    const cleanPhone = phoneE164.replace(/[^\d+]/g, '');
     if (!/^\+[1-9]\d{7,14}$/.test(cleanPhone)) {
-      const msg = 'Please enter a valid mobile number (e.g. 10-digit Indian number).';
+      const msg = 'Please enter a valid mobile number with country code (e.g. +919876543210).';
       setFirebaseAuthError(msg);
       throw new Error(msg);
     }
+    if (typeof document === 'undefined') {
+      const msg = 'Mobile OTP verification is only available inside the browser.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+    const host = document.getElementById(recaptchaContainerId);
+    if (!host) {
+      const msg = 'Security check container is missing. Please reload the page and try again.';
+      setFirebaseAuthError(msg);
+      throw new Error(msg);
+    }
+
     setIsSyncingWithFirebase(true);
     try {
-      if (recaptchaRef.current) {
-        try {
-          recaptchaRef.current.clear();
-        } catch {
-          // ignore cleanup failure
-        }
-        recaptchaRef.current = null;
-      }
-      const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
-        size: 'invisible',
+      // Always mount reCAPTCHA onto a freshly created child node to prevent
+      // "reCAPTCHA has already been rendered in this element" on retry/resend.
+      cleanupRecaptcha('recaptcha-container');
+      cleanupRecaptcha('recaptcha-visible-slot');
+      host.innerHTML = '';
+      const mountNode = document.createElement('div');
+      mountNode.id = `pv-recaptcha-${Date.now()}`;
+      host.appendChild(mountNode);
+
+      const useVisible = Boolean(options?.visible);
+      const verifier = new RecaptchaVerifier(auth, mountNode, {
+        size: useVisible ? 'normal' : 'invisible',
+        'expired-callback': () => {
+          cleanupRecaptcha(recaptchaContainerId);
+          setFirebaseAuthError('Security check expired. Please tap Send OTP again.');
+        },
+        'error-callback': () => {
+          cleanupRecaptcha(recaptchaContainerId);
+          setFirebaseAuthError('Could not load Google reCAPTCHA. Check your connection or ad-blocker and try again.');
+        },
       });
       recaptchaRef.current = verifier;
+      await verifier.render();
+
       const confirmation = await signInWithPhoneNumber(auth, cleanPhone, verifier);
       otpConfirmationRef.current = confirmation;
     } catch (err) {
-      if (recaptchaRef.current) {
-        try {
-          recaptchaRef.current.clear();
-        } catch {
-          // ignore
-        }
-        recaptchaRef.current = null;
-      }
+      cleanupRecaptcha(recaptchaContainerId);
+      const code = (err as { code?: string })?.code || '';
       const msg = formatFirebaseAuthError(err);
       setFirebaseAuthError(msg);
-      throw new Error(msg);
+      const wrapped = new Error(msg) as Error & { code?: string };
+      if (code) wrapped.code = code;
+      throw wrapped;
     } finally {
       setIsSyncingWithFirebase(false);
     }
   };
 
-  const verifyMobileOtp = async (code: string, displayName?: string) => {
+  const verifyMobileOtp = async (code: string, displayName?: string): Promise<'home' | 'signup'> => {
     setFirebaseAuthError(null);
     const confirmation = otpConfirmationRef.current;
     if (!confirmation) {
@@ -965,22 +1194,47 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     setIsSyncingWithFirebase(true);
     try {
+      const trimmedName = displayName?.trim() || '';
       const cred = await confirmation.confirm(cleanCode);
-      if (displayName?.trim()) {
-        await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
+      if (trimmedName) {
+        await updateProfile(cred.user, { displayName: trimmedName }).catch(() => {});
       }
-      otpConfirmationRef.current = null;
+      resetMobileOtp();
+
+      // Check whether this mobile number belongs to an existing registered user
+      const existingProfile = await fetchUserProfileFromFirestore(cred.user.uid);
+      const isExistingRegistered =
+        Boolean(existingProfile) &&
+        existingProfile?.registrationCompleted !== false &&
+        !/^Student\s+\d{4}$/.test((existingProfile?.name || '').trim());
+
+      if (!isExistingRegistered) {
+        // New user (or incomplete registration): transfer directly to Create Account screen
+        setPendingPhoneSignup({
+          uid: cred.user.uid,
+          phoneNumber: cred.user.phoneNumber || existingProfile?.phoneNumber || '',
+        });
+        setCurrentUser(null);
+        setCurrentScreen('signup');
+        return 'signup';
+      }
+
+      // Existing registered user: hydrate and transfer directly to Home
       await hydrateUserSession(cred.user, {
-        name: displayName?.trim() || undefined,
-        phoneNumber: cred.user.phoneNumber || undefined,
+        phoneNumber: cred.user.phoneNumber || existingProfile?.phoneNumber,
         authProvider: 'phone',
       });
+      setPendingPhoneSignup(null);
       setCurrentScreen('main');
       setActiveTab('home');
+      return 'home';
     } catch (err) {
+      const codeStr = (err as { code?: string })?.code || '';
       const msg = formatFirebaseAuthError(err);
       setFirebaseAuthError(msg);
-      throw new Error(msg);
+      const wrapped = new Error(msg) as Error & { code?: string };
+      if (codeStr) wrapped.code = codeStr;
+      throw wrapped;
     } finally {
       setIsSyncingWithFirebase(false);
     }
@@ -1050,6 +1304,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const logout = () => {
     fbSignOut(auth).catch(err => console.debug('Sign out error:', err));
     otpConfirmationRef.current = null;
+    setPendingPhoneSignup(null);
     setCurrentUser(null);
     setStudentNotices([]);
     setCurrentScreen('login');
@@ -1792,6 +2047,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isFirebaseConnected,
         isSyncingWithFirebase,
         firebaseAuthError,
+        pendingPhoneSignup,
         isAuthReady,
         isAdmin,
         adminRole,
@@ -1824,9 +2080,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         signInWithGoogle,
         loginWithUsernameOrEmail,
         signupWithUsernameOrEmail,
+        completePhoneRegistration,
+        cancelPendingPhoneSignup,
         sendPasswordReset,
         sendMobileOtp,
         verifyMobileOtp,
+        resetMobileOtp,
         clearAuthError,
         claimDailyChallenge,
         claimDailyChest,

@@ -6,7 +6,8 @@ import {
   adminFetchUserResults,
   adminUpdateUser,
 } from '../../firebase/adminService';
-import { Edit2, Search, Trash2, Users, X } from 'lucide-react';
+import { generateAdminUserCode, STUDENT_CLASS_OPTIONS } from '../../utils/identifiers';
+import { Check, Copy, Edit2, RefreshCw, Search, Smartphone, Trash2, Users, X } from 'lucide-react';
 
 interface StudentsManagerProps {
   users: User[];
@@ -32,6 +33,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editForm, setEditForm] = useState({
     name: '',
+    phoneNumber: '',
+    adminUserCode: '',
     selectedExam: 'jee-main' as ExamType,
     classGrade: 'Class 12',
     xp: 0,
@@ -40,6 +43,28 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
     streakFreezes: 1,
   });
   const [saving, setSaving] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const copyText = (value: string, key: string) => {
+    navigator.clipboard?.writeText(value).then(() => {
+      setCopiedId(key);
+      setTimeout(() => setCopiedId(prev => (prev === key ? null : prev)), 1800);
+    }).catch(() => {});
+  };
+
+  const handleAssignMissingCode = async (user: User) => {
+    const newCode = generateAdminUserCode();
+    try {
+      await adminUpdateUser(user.id, { adminUserCode: newCode });
+      onToast(`Assigned Admin ID ${newCode} to ${user.name}`);
+      if (selectedUser?.id === user.id) {
+        setSelectedUser({ ...selectedUser, adminUserCode: newCode });
+      }
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not assign Admin ID.', 'error');
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -49,6 +74,9 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
         !q ||
         u.name?.toLowerCase().includes(q) ||
         u.email?.toLowerCase().includes(q) ||
+        u.phoneNumber?.toLowerCase().includes(q) ||
+        u.username?.toLowerCase().includes(q) ||
+        u.adminUserCode?.toLowerCase().includes(q) ||
         u.id?.toLowerCase().includes(q);
       return matchesExam && matchesQuery;
     });
@@ -72,6 +100,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
     setEditingUser(user);
     setEditForm({
       name: user.name || '',
+      phoneNumber: user.phoneNumber || '',
+      adminUserCode: user.adminUserCode || '',
       selectedExam: user.selectedExam || 'jee-main',
       classGrade: user.classGrade || 'Class 12',
       xp: user.xp ?? 0,
@@ -128,7 +158,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name, email, or UID..."
+            placeholder="Search name, Admin ID, mobile, @username, email, or UID..."
             className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-slate-900"
           />
         </div>
@@ -178,17 +208,27 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                   <th className="py-2.5 px-5">Student</th>
+                  <th className="py-2.5 px-4">Admin User ID</th>
+                  <th className="py-2.5 px-4">Mobile / Auth</th>
                   <th className="py-2.5 px-4">Target exam</th>
                   <th className="py-2.5 px-4 text-right">Tests</th>
                   <th className="py-2.5 px-4 text-right">Accuracy</th>
-                  <th className="py-2.5 px-4 text-right">Streak</th>
                   <th className="py-2.5 px-4 text-right">XP</th>
+                  <th className="py-2.5 px-4">Joined</th>
                   <th className="py-2.5 px-5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map(u => {
                   const examLabel = EXAMS_LIST.find(e => e.id === u.selectedExam)?.shortName || u.selectedExam;
+                  const providerLabel =
+                    u.authProvider === 'phone' ? 'OTP' : u.authProvider === 'password' ? 'Password' : 'Google';
+                  const providerStyle =
+                    u.authProvider === 'phone'
+                      ? 'bg-sky-50 text-sky-700 border-sky-200'
+                      : u.authProvider === 'password'
+                        ? 'bg-violet-50 text-violet-700 border-violet-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200';
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-2.5 px-5">
@@ -200,8 +240,51 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
                           <div className="font-medium text-slate-900 group-hover:text-emerald-700">
                             {u.name || 'Unnamed student'}
                           </div>
-                          <div className="text-xs text-slate-500">{u.email}</div>
+                          <div className="text-xs text-slate-500">
+                            {u.username ? `@${u.username}` : ''}{u.username && u.email ? ' · ' : ''}{u.email || (u.username ? '' : 'No email')}
+                          </div>
                         </button>
+                      </td>
+                      <td className="py-2.5 px-4 whitespace-nowrap">
+                        {u.adminUserCode ? (
+                          <button
+                            type="button"
+                            onClick={() => copyText(u.adminUserCode!, `code-${u.id}`)}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-200 text-[11px] font-mono font-semibold text-slate-800 cursor-pointer"
+                            title="Copy unique internal Admin User ID"
+                          >
+                            <span>{u.adminUserCode}</span>
+                            {copiedId === `code-${u.id}` ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3 text-slate-400" />
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleAssignMissingCode(u)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-dashed border-amber-300 bg-amber-50 hover:bg-amber-100 text-[11px] font-semibold text-amber-800 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            Generate ID
+                          </button>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 whitespace-nowrap">
+                        <div className="text-xs font-mono text-slate-800 flex items-center gap-1">
+                          {u.phoneNumber ? (
+                            <>
+                              <Smartphone className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{u.phoneNumber}</span>
+                            </>
+                          ) : (
+                            <span className="text-slate-400 font-sans">No mobile</span>
+                          )}
+                        </div>
+                        <span className={`inline-flex mt-0.5 px-1.5 py-0.25 text-[10px] font-semibold rounded border ${providerStyle}`}>
+                          {providerLabel}
+                        </span>
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-700 whitespace-nowrap">
                         {examLabel} · {u.classGrade || 'Class 12'}
@@ -212,11 +295,11 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
                       <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-800 tabular-nums">
                         {u.accuracy ?? 0}%
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-800 tabular-nums">
-                        {u.streakDays ?? 0}d
-                      </td>
                       <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-900 tabular-nums">
                         {(u.xp ?? 0).toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-500 whitespace-nowrap">
+                        {u.joinedDate || '—'}
                       </td>
                       <td className="py-2.5 px-5 text-right whitespace-nowrap">
                         <button
@@ -265,6 +348,57 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Internal Admin User ID</span>
+                  {selectedUser.adminUserCode ? (
+                    <button
+                      type="button"
+                      onClick={() => copyText(selectedUser.adminUserCode!, `drawer-code-${selectedUser.id}`)}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-white border border-slate-200 font-mono font-bold text-slate-900 cursor-pointer"
+                    >
+                      {selectedUser.adminUserCode}
+                      {copiedId === `drawer-code-${selectedUser.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 text-slate-400" />}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleAssignMissingCode(selectedUser)}
+                      className="text-amber-700 font-semibold hover:underline cursor-pointer"
+                    >
+                      Generate now
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Mobile Number</span>
+                  <span className="font-mono text-slate-900">{selectedUser.phoneNumber || 'Not provided'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Username</span>
+                  <span className="font-mono text-slate-900">{selectedUser.username ? `@${selectedUser.username}` : '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Sign-in Method</span>
+                  <span className="capitalize font-semibold text-slate-800">{selectedUser.authProvider || 'google'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Joined</span>
+                  <span className="text-slate-800">{selectedUser.joinedDate || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200">
+                  <span className="text-slate-500 font-medium">Firebase UID</span>
+                  <button
+                    type="button"
+                    onClick={() => copyText(selectedUser.id, `drawer-uid-${selectedUser.id}`)}
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    <span className="truncate max-w-[180px]">{selectedUser.id}</span>
+                    {copiedId === `drawer-uid-${selectedUser.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 text-slate-400" />}
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-3 gap-4 pb-5 border-b border-slate-200">
                 <div>
                   <span className="text-xs text-slate-500 block">XP</span>
@@ -350,15 +484,50 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
               </button>
             </div>
             <form onSubmit={handleSaveEdit} className="p-6 space-y-4 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Full name</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={100}
+                    value={editForm.name}
+                    onChange={e => setEditForm({ ...editForm, name: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Mobile number</label>
+                  <input
+                    type="tel"
+                    maxLength={20}
+                    placeholder="+919876543210"
+                    value={editForm.phoneNumber}
+                    onChange={e => setEditForm({ ...editForm, phoneNumber: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Full name</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-slate-700">Unique Internal Admin ID</label>
+                  <button
+                    type="button"
+                    onClick={() => setEditForm({ ...editForm, adminUserCode: generateAdminUserCode() })}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Regenerate
+                  </button>
+                </div>
                 <input
                   type="text"
-                  required
-                  maxLength={100}
-                  value={editForm.name}
-                  onChange={e => setEditForm({ ...editForm, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
+                  maxLength={32}
+                  placeholder="PVU-26-XXXXX"
+                  value={editForm.adminUserCode}
+                  onChange={e => setEditForm({ ...editForm, adminUserCode: e.target.value.toUpperCase() })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono text-xs uppercase focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
@@ -377,13 +546,18 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Class / grade</label>
-                  <input
-                    type="text"
-                    maxLength={50}
+                  <select
                     value={editForm.classGrade}
                     onChange={e => setEditForm({ ...editForm, classGrade: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg"
-                  />
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                  >
+                    {!STUDENT_CLASS_OPTIONS.includes(editForm.classGrade as typeof STUDENT_CLASS_OPTIONS[number]) && editForm.classGrade && (
+                      <option value={editForm.classGrade}>{editForm.classGrade}</option>
+                    )}
+                    {STUDENT_CLASS_OPTIONS.map(cls => (
+                      <option key={cls} value={cls}>{cls}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 

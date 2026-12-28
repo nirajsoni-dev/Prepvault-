@@ -26,6 +26,7 @@ import {
   FileText,
   HelpCircle,
   ListVideo,
+  Lock,
   Maximize,
   MessageSquare,
   Minimize,
@@ -51,6 +52,9 @@ interface LecturePlayerModalProps {
   playlist: CourseItem[];
   chapterNotes: CourseItem[];
   isAdmin: boolean;
+  isLocked?: boolean;
+  priceLabel?: string;
+  onBuyClick?: () => void;
   viewerName: string;
   watchedIds: string[];
   onToggleWatched: (lectureId: string) => void;
@@ -80,6 +84,9 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
   playlist,
   chapterNotes,
   isAdmin,
+  isLocked = false,
+  priceLabel,
+  onBuyClick,
   viewerName,
   watchedIds,
   onToggleWatched,
@@ -87,6 +94,7 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
   onClose,
   onStatusChanged,
 }) => {
+  const effectiveLocked = isLocked && !isAdmin;
   const isLiveLecture = Boolean(lecture.isLive);
   const liveStatus = lecture.liveStatus || (isLiveLecture ? 'scheduled' : 'ended');
   const isLiveNow = isLiveLecture && liveStatus === 'live';
@@ -139,7 +147,7 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
 
   // Subscribe to real-time live chat / doubts for this lecture
   useEffect(() => {
-    if (!auth.currentUser) {
+    if (!auth.currentUser || effectiveLocked) {
       setMessages([]);
       return;
     }
@@ -155,7 +163,7 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
       }
     );
     return () => unsub();
-  }, [courseId, lecture.id]);
+  }, [courseId, lecture.id, effectiveLocked]);
 
   // Scroll to newest chat message
   useEffect(() => {
@@ -386,6 +394,11 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
               {!isLiveLecture && (
                 <span className="font-medium text-emerald-400 shrink-0">Recorded</span>
               )}
+              {lecture.isFreePreview && !isAdmin && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">
+                  Free Preview
+                </span>
+              )}
               <span aria-hidden="true">·</span>
               <span className="truncate">{chapterTitle}</span>
             </div>
@@ -444,8 +457,32 @@ export const LecturePlayerModal: React.FC<LecturePlayerModalProps> = ({
             ref={videoContainerRef}
             className="relative w-full aspect-video bg-black flex items-center justify-center overflow-hidden"
           >
-            {/* Built-in Native Live Broadcast Studio (Host) & One-Way Player (Student) */}
-            {useNativeLiveStage ? (
+            {/* Strict Purchase Lock Guard */}
+            {effectiveLocked ? (
+              <div className="w-full h-full bg-gradient-to-br from-[#0F172A] via-[#131C31] to-[#0B0F17] flex flex-col items-center justify-center text-center px-6 py-8 space-y-4">
+                <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/30 text-amber-300 flex items-center justify-center">
+                  <Lock className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5 max-w-md">
+                  <h2 className="text-lg font-bold text-white">Buy batch to unlock this lecture</h2>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    This class is reserved for enrolled students. Purchase the batch to get full access to all lectures, live rooms, notes, and tests.
+                  </p>
+                </div>
+                {onBuyClick && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onBuyClick();
+                    }}
+                    className="h-10 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {priceLabel ? `Enroll Now · ${priceLabel}` : 'Enroll Now to Unlock'}
+                  </button>
+                )}
+              </div>
+            ) : useNativeLiveStage ? (
               <NativeLiveStage
                 courseId={courseId}
                 lecture={lecture}
