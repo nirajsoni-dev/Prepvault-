@@ -434,14 +434,33 @@
       },
       "required": ["id", "courseId", "title", "subtitle", "iconKey", "accentColor", "orderIndex", "isPublished", "updatedAt"]
     },
-    "CourseSectionItem": {
-      "title": "CourseSectionItem",
-      "description": "Content item (note, video, PDF/resource, or link) inside a custom course section",
+    "CourseSectionFolder": {
+      "title": "CourseSectionFolder",
+      "description": "Folder (or nested subfolder) inside a custom course section",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "sectionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentFolderId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "orderIndex": { "type": "number" },
+        "isFreePreview": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "sectionId", "title", "orderIndex", "isPublished", "updatedAt"]
+    },
+    "CourseSectionItem": {
+      "title": "CourseSectionItem",
+      "description": "Content item (note, video, PDF/resource, or link) inside a custom course section or folder",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sectionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "folderId": { "type": "string", "maxLength": 128 },
         "itemType": { "type": "string", "enum": ["note", "video", "resource", "link"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "body": { "type": "string", "maxLength": 4000 },
@@ -851,9 +870,13 @@
       "schema": { "$ref": "#/entities/CourseSection" },
       "description": "Admin-created custom sections inside a course"
     },
+    "/courses/{courseId}/sectionFolders/{folderId}": {
+      "schema": { "$ref": "#/entities/CourseSectionFolder" },
+      "description": "Folders and nested subfolders inside custom course sections"
+    },
     "/courses/{courseId}/sectionItems/{itemId}": {
       "schema": { "$ref": "#/entities/CourseSectionItem" },
-      "description": "Content items inside custom course sections with paid-course gating"
+      "description": "Content items inside custom course sections and folders with paid-course gating"
     },
     "/courses/{courseId}/items/{itemId}/liveMessages/{messageId}": {
       "schema": { "$ref": "#/entities/LiveLectureMessage" },

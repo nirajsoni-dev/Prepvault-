@@ -592,10 +592,24 @@ export interface CourseSection {
   updatedAt?: string | null;
 }
 
+export interface CourseSectionFolder {
+  id: string;
+  courseId: string;
+  sectionId: string;
+  parentFolderId?: string;
+  title: string;
+  description?: string;
+  orderIndex: number;
+  isFreePreview?: boolean;
+  isPublished: boolean;
+  updatedAt?: string | null;
+}
+
 export interface CourseSectionItem {
   id: string;
   courseId: string;
   sectionId: string;
+  folderId?: string;
   itemType: CourseSectionItemType;
   title: string;
   body?: string;

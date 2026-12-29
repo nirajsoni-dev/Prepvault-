@@ -877,19 +877,41 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidCourseSectionFolder(data, courseId, folderId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'sectionId', 'title',
+               'orderIndex', 'isPublished', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'sectionId', 'parentFolderId', 'title',
+               'description', 'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == folderId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidId(data.sectionId) &&
+             (!('parentFolderId' in data) || (data.parentFolderId is string && (data.parentFolderId == '' || isValidId(data.parentFolderId)))) &&
+             isValidStringBounds(data.title, 1, 120) &&
+             (!('description' in data) || isValidStringBounds(data.description, 0, 300)) &&
+             data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
+             (!('isFreePreview' in data) || data.isFreePreview is bool) &&
+             data.isPublished is bool &&
+             data.updatedAt is timestamp;
+    }
+
     function isValidCourseSectionItem(data, courseId, itemId) {
       return data.keys().hasAll([
                'id', 'courseId', 'sectionId', 'itemType',
                'title', 'orderIndex', 'isPublished', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'id', 'courseId', 'sectionId', 'itemType',
+               'id', 'courseId', 'sectionId', 'folderId', 'itemType',
                'title', 'body', 'url', 'durationLabel',
                'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == itemId &&
              isValidId(data.courseId) && data.courseId == courseId &&
              isValidId(data.sectionId) &&
+             (!('folderId' in data) || (data.folderId is string && (data.folderId == '' || isValidId(data.folderId)))) &&
              data.itemType is string && data.itemType in ['note', 'video', 'resource', 'link'] &&
              isValidStringBounds(data.title, 1, 160) &&
              (!('body' in data) || isValidStringBounds(data.body, 0, 4000)) &&
@@ -1801,6 +1823,37 @@ service cloud.firestore {
                          canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
       }
 
+      // Folders & Nested Subfolders inside Custom Course Sections
+      match /sectionFolders/{folderId} {
+        allow get: if isValidId(courseId) && isValidId(folderId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow list: if isValidId(courseId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow create: if isValidId(courseId) && isValidId(folderId) &&
+                         isValidCourseSectionFolder(incoming(), courseId, folderId) &&
+                         incoming().updatedAt == request.time &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)/sections/$(incoming().sectionId)) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow update: if isValidId(courseId) && isValidId(folderId) &&
+                         isValidCourseSectionFolder(incoming(), courseId, folderId) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                         incoming().id == existing().id &&
+                         incoming().courseId == existing().courseId &&
+                         incoming().sectionId == existing().sectionId &&
+                         incoming().updatedAt == request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'parentFolderId', 'title', 'description',
+                           'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
+                         ]);
+        allow delete: if isValidId(courseId) && isValidId(folderId) &&
+                         canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+      }
+
       // Custom Section Items (Strictly gated on paid courses like /items/)
       match /sectionItems/{itemId} {
         allow get: if isValidId(courseId) && isValidId(itemId) && (
@@ -1833,7 +1886,7 @@ service cloud.firestore {
                          incoming().sectionId == existing().sectionId &&
                          incoming().updatedAt == request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'itemType', 'title', 'body', 'url', 'durationLabel',
+                           'folderId', 'itemType', 'title', 'body', 'url', 'durationLabel',
                            'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
                          ]);
         allow delete: if isValidId(courseId) && isValidId(itemId) &&

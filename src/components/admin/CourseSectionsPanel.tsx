@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CourseSection,
   CourseSectionAccent,
+  CourseSectionFolder,
   CourseSectionIconKey,
   CourseSectionItem,
   CourseSectionItemType,
@@ -9,11 +10,15 @@ import {
 } from '../../types';
 import {
   adminDeleteCourseSection,
+  adminDeleteCourseSectionFolder,
   adminDeleteCourseSectionItem,
+  adminFetchCourseSectionFolders,
   adminFetchCourseSectionItems,
   adminFetchCourseSections,
   adminSaveCourseSection,
+  adminSaveCourseSectionFolder,
   adminSaveCourseSectionItem,
+  adminToggleCourseSectionFolderFreePreview,
   adminToggleCourseSectionFreePreview,
   adminToggleCourseSectionItemFreePreview,
 } from '../../firebase/courseSectionService';
@@ -26,10 +31,12 @@ import {
   getCourseSectionTint,
 } from '../../utils/courseSections';
 import {
+  ChevronRight,
   Edit2,
   ExternalLink,
   Eye,
   FileText,
+  Folder,
   FolderPlus,
   Link2,
   Lock,
@@ -55,7 +62,16 @@ const EMPTY_SECTION_FORM = {
   isPublished: true,
 };
 
+const EMPTY_FOLDER_FORM = {
+  title: '',
+  description: '',
+  orderIndex: 1,
+  isFreePreview: false,
+  isPublished: true,
+};
+
 const EMPTY_ITEM_FORM = {
+  folderId: '',
   itemType: 'resource' as CourseSectionItemType,
   title: '',
   body: '',
@@ -66,21 +82,47 @@ const EMPTY_ITEM_FORM = {
   isPublished: true,
 };
 
+function buildFolderPath(
+  allFolders: CourseSectionFolder[],
+  currentFolderId: string
+): CourseSectionFolder[] {
+  const byId = new Map(allFolders.map(f => [f.id, f]));
+  const chain: CourseSectionFolder[] = [];
+  const seen = new Set<string>();
+  let cursor = currentFolderId;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const node = byId.get(cursor);
+    if (!node) break;
+    chain.unshift(node);
+    cursor = node.parentFolderId || '';
+  }
+  return chain;
+}
+
 export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
   course,
   onToast,
   onConfirm,
 }) => {
   const [sections, setSections] = useState<CourseSection[]>([]);
+  const [folders, setFolders] = useState<CourseSectionFolder[]>([]);
   const [items, setItems] = useState<CourseSectionItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedSectionId, setSelectedSectionId] = useState('');
+  const [currentFolderId, setCurrentFolderId] = useState('');
 
   // Section modal
   const [showSectionModal, setShowSectionModal] = useState(false);
   const [editingSection, setEditingSection] = useState<CourseSection | null>(null);
   const [sectionForm, setSectionForm] = useState(EMPTY_SECTION_FORM);
   const [savingSection, setSavingSection] = useState(false);
+
+  // Folder modal
+  const [showFolderModal, setShowFolderModal] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<CourseSectionFolder | null>(null);
+  const [folderForm, setFolderForm] = useState(EMPTY_FOLDER_FORM);
+  const [savingFolder, setSavingFolder] = useState(false);
 
   // Section item modal
   const [showItemModal, setShowItemModal] = useState(false);
@@ -94,11 +136,13 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
     if (!course.id) return;
     setLoading(true);
     try {
-      const [secList, itemList] = await Promise.all([
+      const [secList, folderList, itemList] = await Promise.all([
         adminFetchCourseSections(course.id),
+        adminFetchCourseSectionFolders(course.id),
         adminFetchCourseSectionItems(course.id),
       ]);
       setSections(secList);
+      setFolders(folderList);
       setItems(itemList);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load custom sections.', 'error');
@@ -114,8 +158,10 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
   useEffect(() => {
     if (sections.length === 0) {
       setSelectedSectionId('');
+      setCurrentFolderId('');
     } else if (!sections.some(s => s.id === selectedSectionId)) {
       setSelectedSectionId(sections[0].id);
+      setCurrentFolderId('');
     }
   }, [sections, selectedSectionId]);
 
@@ -124,11 +170,40 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
     [sections, selectedSectionId]
   );
 
-  const sectionItems = useMemo(
-    () => items.filter(i => i.sectionId === selectedSectionId),
-    [items, selectedSectionId]
+  const sectionFolders = useMemo(
+    () => folders.filter(f => f.sectionId === selectedSectionId),
+    [folders, selectedSectionId]
   );
 
+  const activeFolderPath = useMemo(
+    () => buildFolderPath(sectionFolders, currentFolderId),
+    [sectionFolders, currentFolderId]
+  );
+
+  const activeFolder = activeFolderPath.length > 0 ? activeFolderPath[activeFolderPath.length - 1] : null;
+
+  // Folders directly inside current folder (or root if currentFolderId === '')
+  const visibleFolders = useMemo(
+    () =>
+      sectionFolders.filter(f => (f.parentFolderId || '') === currentFolderId),
+    [sectionFolders, currentFolderId]
+  );
+
+  // Items directly inside current folder (or root if currentFolderId === '')
+  const visibleItems = useMemo(
+    () =>
+      items.filter(
+        i => i.sectionId === selectedSectionId && (i.folderId || '') === currentFolderId
+      ),
+    [items, selectedSectionId, currentFolderId]
+  );
+
+  const selectSection = (sectionId: string) => {
+    setSelectedSectionId(sectionId);
+    setCurrentFolderId('');
+  };
+
+  // --- Section CRUD ---
   const openCreateSection = (preset?: (typeof QUICK_SECTION_PRESETS)[number]) => {
     setEditingSection(null);
     setSectionForm({
@@ -178,6 +253,7 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
       setShowSectionModal(false);
       await loadData();
       setSelectedSectionId(savedId);
+      if (!editingSection) setCurrentFolderId('');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save section.', 'error');
     } finally {
@@ -202,12 +278,13 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
   const handleDeleteSection = (sec: CourseSection) => {
     onConfirm({
       title: 'Delete custom section',
-      message: `Remove "${sec.title}" from "${course.title}"? Items inside this section will no longer be shown to students.`,
+      message: `Remove "${sec.title}" from "${course.title}"? Folders and items inside this section will no longer be visible.`,
       confirmLabel: 'Delete section',
       onConfirm: async () => {
         try {
           await adminDeleteCourseSection(course.id, sec.id, sec.title);
           onToast(`Deleted section "${sec.title}"`);
+          if (selectedSectionId === sec.id) setCurrentFolderId('');
           await loadData();
         } catch (err) {
           onToast(err instanceof Error ? err.message : 'Failed to delete section.', 'error');
@@ -216,13 +293,111 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
     });
   };
 
+  // --- Folder CRUD ---
+  const openCreateFolder = () => {
+    if (!selectedSection) return;
+    setEditingFolder(null);
+    setFolderForm({
+      ...EMPTY_FOLDER_FORM,
+      orderIndex: visibleFolders.length + 1,
+      isFreePreview: Boolean(activeFolder?.isFreePreview ?? selectedSection.isFreePreview),
+    });
+    setShowFolderModal(true);
+  };
+
+  const openEditFolder = (fld: CourseSectionFolder) => {
+    setEditingFolder(fld);
+    setFolderForm({
+      title: fld.title,
+      description: fld.description || '',
+      orderIndex: fld.orderIndex,
+      isFreePreview: Boolean(fld.isFreePreview),
+      isPublished: fld.isPublished,
+    });
+    setShowFolderModal(true);
+  };
+
+  const handleSaveFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSection) return;
+    if (!folderForm.title.trim()) {
+      onToast('Folder name is required.', 'error');
+      return;
+    }
+    setSavingFolder(true);
+    try {
+      await adminSaveCourseSectionFolder(
+        course.id,
+        {
+          sectionId: selectedSection.id,
+          parentFolderId: editingFolder ? editingFolder.parentFolderId || '' : currentFolderId,
+          ...folderForm,
+        },
+        editingFolder?.id
+      );
+      onToast(
+        editingFolder
+          ? `Updated folder "${folderForm.title}"`
+          : `Created folder "${folderForm.title}"`
+      );
+      setShowFolderModal(false);
+      await loadData();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save folder.', 'error');
+    } finally {
+      setSavingFolder(false);
+    }
+  };
+
+  const handleToggleFolderPreview = async (fld: CourseSectionFolder) => {
+    const next = !fld.isFreePreview;
+    setBusyPreviewId(`fld_${fld.id}`);
+    try {
+      await adminToggleCourseSectionFolderFreePreview(course.id, fld.id, next, fld.title);
+      setFolders(prev => prev.map(row => (row.id === fld.id ? { ...row, isFreePreview: next } : row)));
+      onToast(next ? `Folder "${fld.title}" marked as Free Preview` : `Folder "${fld.title}" set to paid default`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update folder.', 'error');
+    } finally {
+      setBusyPreviewId(null);
+    }
+  };
+
+  const handleDeleteFolder = (fld: CourseSectionFolder) => {
+    const nestedFolders = sectionFolders.filter(f => f.parentFolderId === fld.id).length;
+    const nestedItems = items.filter(i => i.sectionId === fld.sectionId && i.folderId === fld.id).length;
+    const extra =
+      nestedFolders + nestedItems > 0
+        ? ` Inside this folder there are ${nestedFolders} subfolder(s) and ${nestedItems} item(s); consider deleting or moving them first.`
+        : '';
+    onConfirm({
+      title: 'Delete folder',
+      message: `Remove folder "${fld.title}"?${extra}`,
+      confirmLabel: 'Delete folder',
+      onConfirm: async () => {
+        try {
+          await adminDeleteCourseSectionFolder(course.id, fld.id, fld.title);
+          onToast(`Deleted folder "${fld.title}"`);
+          if (currentFolderId === fld.id) {
+            setCurrentFolderId(fld.parentFolderId || '');
+          }
+          await loadData();
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : 'Failed to delete folder.', 'error');
+        }
+      },
+    });
+  };
+
+  // --- Item CRUD ---
   const openCreateItem = () => {
     if (!selectedSection) return;
     setEditingItem(null);
     setItemForm({
       ...EMPTY_ITEM_FORM,
-      orderIndex: sectionItems.length + 1,
-      isFreePreview: Boolean(selectedSection.isFreePreview),
+      folderId: currentFolderId,
+      orderIndex: visibleItems.length + 1,
+      isFreePreview: Boolean(activeFolder?.isFreePreview ?? selectedSection.isFreePreview),
     });
     setShowItemModal(true);
   };
@@ -230,6 +405,7 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
   const openEditItem = (item: CourseSectionItem) => {
     setEditingItem(item);
     setItemForm({
+      folderId: item.folderId || '',
       itemType: item.itemType,
       title: item.title,
       body: item.body || '',
@@ -259,7 +435,11 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
         },
         editingItem?.id
       );
-      onToast(editingItem ? 'Section item updated' : `Added "${itemForm.title}" to ${selectedSection.title}`);
+      onToast(
+        editingItem
+          ? 'Section item updated'
+          : `Added "${itemForm.title}"`
+      );
       setShowItemModal(false);
       await loadData();
     } catch (err) {
@@ -286,7 +466,7 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
   const handleDeleteItem = (item: CourseSectionItem) => {
     onConfirm({
       title: 'Delete item',
-      message: `Remove "${item.title}" from "${selectedSection?.title || 'this section'}"?`,
+      message: `Remove "${item.title}"?`,
       confirmLabel: 'Delete',
       onConfirm: async () => {
         try {
@@ -308,14 +488,14 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Quick Add Presets Bar */}
+      {/* Header Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1 min-w-0">
           <div className="text-sm font-semibold text-slate-900">
-            Custom Sections for {course.title}
+            Custom Sections &amp; Folders for {course.title}
           </div>
           <p className="text-xs text-slate-500">
-            Add new sections alongside Subjects, Tests, Resources &amp; Notices — students see them right inside this course.
+            Add new sections alongside Subjects, Tests, Resources &amp; Notices — create nested folders inside any section to organize PDFs, videos, notes &amp; links.
           </p>
         </div>
         <button
@@ -328,6 +508,7 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
         </button>
       </div>
 
+      {/* Quick Presets */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-[11px] font-medium text-slate-500 mr-1">Quick add:</span>
         {QUICK_SECTION_PRESETS.filter(
@@ -344,13 +525,13 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
         ))}
       </div>
 
-      {/* Main Split: Sections List (Left) | Items inside Section (Right) */}
+      {/* Main Split: Sections List (Left) | Folder Explorer & Items (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <section className="lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Sections ({sections.length})</h3>
-              <p className="text-[11px] text-slate-500">Select a section to add content</p>
+              <p className="text-[11px] text-slate-500">Pick a section to manage folders &amp; files</p>
             </div>
             <button
               type="button"
@@ -382,7 +563,8 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                 const Icon = getCourseSectionIcon(sec.iconKey);
                 const tint = getCourseSectionTint(sec.accentColor);
                 const isSelected = sec.id === selectedSectionId;
-                const count = items.filter(i => i.sectionId === sec.id).length;
+                const folderCount = folders.filter(f => f.sectionId === sec.id).length;
+                const itemCount = items.filter(i => i.sectionId === sec.id).length;
                 return (
                   <div
                     key={sec.id}
@@ -392,7 +574,7 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedSectionId(sec.id)}
+                      onClick={() => selectSection(sec.id)}
                       className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
                     >
                       <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${tint}`}>
@@ -404,14 +586,12 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                           {sec.title}
                         </div>
                         <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1 tabular-nums">
-                          <span>{count} {count === 1 ? 'item' : 'items'}</span>
+                          {folderCount > 0 && <span>{folderCount} folders ·</span>}
+                          <span>{itemCount} items</span>
                           <span>·</span>
                           <span className={sec.isPublished ? 'text-emerald-700' : 'text-amber-700'}>
                             {sec.isPublished ? 'Live' : 'Draft'}
                           </span>
-                          {sec.isFreePreview && (
-                            <span className="text-emerald-700 font-semibold">· Preview</span>
-                          )}
                         </div>
                       </div>
                     </button>
@@ -426,7 +606,7 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                             ? 'text-emerald-700 bg-emerald-50'
                             : 'text-slate-400 hover:text-emerald-700'
                         }`}
-                        title={sec.isFreePreview ? 'Free Preview enabled (click to lock)' : 'Paid only (click for Free Preview)'}
+                        title={sec.isFreePreview ? 'Free Preview default ON' : 'Paid only default'}
                       >
                         {sec.isFreePreview ? <Eye className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                       </button>
@@ -460,42 +640,175 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
               <FolderPlus className="w-7 h-7 text-slate-300 mx-auto" />
               <p className="text-sm font-medium text-slate-800">Select or create a custom section</p>
               <p className="text-xs text-slate-500">
-                Add PDFs, videos, text notes, or external links inside any custom section.
+                Create folders &amp; subfolders and add PDFs, videos, text notes, or external links inside any section.
               </p>
             </div>
           ) : (
             <>
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-                    Custom Section #{selectedSection.orderIndex}
+              <div className="px-5 py-4 border-b border-slate-200 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+                      Custom Section #{selectedSection.orderIndex}
+                    </div>
+                    <h3 className="text-base font-bold text-slate-900 truncate">
+                      {activeFolder ? activeFolder.title : selectedSection.title}
+                    </h3>
+                    {selectedSection.subtitle && !activeFolder && (
+                      <p className="text-xs text-slate-500 truncate mt-0.5">{selectedSection.subtitle}</p>
+                    )}
+                    {activeFolder?.description && (
+                      <p className="text-xs text-slate-500 truncate mt-0.5">{activeFolder.description}</p>
+                    )}
                   </div>
-                  <h3 className="text-base font-bold text-slate-900 truncate">{selectedSection.title}</h3>
-                  {selectedSection.subtitle && (
-                    <p className="text-xs text-slate-500 truncate mt-0.5">{selectedSection.subtitle}</p>
-                  )}
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={openCreateFolder}
+                      className="px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      New Folder
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openCreateItem}
+                      className="px-3.5 py-2 bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Item
+                    </button>
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={openCreateItem}
-                  className="px-3.5 py-2 bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Item
-                </button>
+                {/* Folder Breadcrumb */}
+                <div className="flex flex-wrap items-center gap-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFolderId('')}
+                    className={`font-semibold cursor-pointer hover:text-emerald-700 ${
+                      !currentFolderId ? 'text-slate-900' : 'text-slate-500'
+                    }`}
+                  >
+                    {selectedSection.title}
+                  </button>
+                  {activeFolderPath.map((node, idx) => {
+                    const isLast = idx === activeFolderPath.length - 1;
+                    return (
+                      <React.Fragment key={node.id}>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <button
+                          type="button"
+                          onClick={() => setCurrentFolderId(node.id)}
+                          className={`font-semibold truncate max-w-[180px] cursor-pointer hover:text-emerald-700 ${
+                            isLast ? 'text-slate-900' : 'text-slate-500'
+                          }`}
+                        >
+                          {node.title}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
               </div>
 
-              {sectionItems.length === 0 ? (
+              {visibleFolders.length === 0 && visibleItems.length === 0 ? (
                 <div className="p-10 text-center space-y-2">
-                  <p className="text-sm font-medium text-slate-700">No items in &ldquo;{selectedSection.title}&rdquo; yet</p>
+                  <Folder className="w-6 h-6 text-slate-300 mx-auto" />
+                  <p className="text-sm font-medium text-slate-700">
+                    {activeFolder
+                      ? `Folder "${activeFolder.title}" is empty`
+                      : `No folders or items in "${selectedSection.title}" yet`}
+                  </p>
                   <p className="text-xs text-slate-500">
-                    Click &ldquo;Add Item&rdquo; above to add a PDF/file, video, text note, or link.
+                    Click <strong>New Folder</strong> to organize into subfolders, or <strong>Add Item</strong> to upload PDFs, videos, notes &amp; links here.
                   </p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {sectionItems.map(item => {
+                  {/* Subfolders */}
+                  {visibleFolders.map(fld => {
+                    const childFolders = sectionFolders.filter(f => f.parentFolderId === fld.id).length;
+                    const childItems = items.filter(i => i.sectionId === fld.sectionId && i.folderId === fld.id).length;
+                    return (
+                      <div
+                        key={fld.id}
+                        className="px-5 py-3.5 flex items-center justify-between gap-3 bg-amber-50/30 hover:bg-amber-50/70 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setCurrentFolderId(fld.id)}
+                          className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+                        >
+                          <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                            <Folder className="w-4 h-4 fill-amber-200/70" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="font-mono text-slate-400">#{fld.orderIndex}</span>
+                              <span className="font-bold text-slate-900 truncate">{fld.title}</span>
+                              {!fld.isPublished && (
+                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                                  Draft
+                                </span>
+                              )}
+                              {fld.isFreePreview && (
+                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                  Preview Default
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 tabular-nums mt-0.5 truncate">
+                              {[
+                                childFolders > 0 ? `${childFolders} subfolder${childFolders === 1 ? '' : 's'}` : '',
+                                `${childItems} item${childItems === 1 ? '' : 's'}`,
+                                fld.description || 'Tap to open folder',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busyPreviewId === `fld_${fld.id}`}
+                            onClick={() => handleToggleFolderPreview(fld)}
+                            className={`p-1.5 rounded-md cursor-pointer disabled:opacity-50 ${
+                              fld.isFreePreview
+                                ? 'text-emerald-700 bg-emerald-50'
+                                : 'text-slate-400 hover:text-emerald-700'
+                            }`}
+                            title={fld.isFreePreview ? 'Free Preview default ON' : 'Paid only default'}
+                          >
+                            {fld.isFreePreview ? <Eye className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditFolder(fld)}
+                            className="p-1.5 text-slate-400 hover:text-slate-900 rounded-md cursor-pointer"
+                            title="Edit folder"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFolder(fld)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md cursor-pointer"
+                            title="Delete folder"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                          <ChevronRight className="w-4 h-4 text-slate-400 ml-0.5 pointer-events-none" />
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Items at current level */}
+                  {visibleItems.map(item => {
                     const ItemIcon = getItemIcon(item.itemType);
                     return (
                       <div key={item.id} className="px-5 py-3.5 flex items-start justify-between gap-4 hover:bg-slate-50/70">
@@ -734,13 +1047,122 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
         </div>
       )}
 
+      {/* Create/Edit Folder Modal */}
+      {showFolderModal && selectedSection && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {editingFolder
+                  ? 'Edit Folder'
+                  : activeFolder
+                  ? `New Subfolder in ${activeFolder.title}`
+                  : `New Folder in ${selectedSection.title}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowFolderModal(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveFolder} className="p-6 space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Folder Name</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={folderForm.title}
+                  onChange={e => setFolderForm({ ...folderForm, title: e.target.value })}
+                  placeholder="e.g. Physics, Chapter 1 - Kinematics, Week 1"
+                  className="w-full h-9 px-3 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Description (optional)</label>
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={folderForm.description}
+                    onChange={e => setFolderForm({ ...folderForm, description: e.target.value })}
+                    placeholder="Short note about what's inside"
+                    className="w-full h-9 px-3 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Order</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={folderForm.orderIndex}
+                    onChange={e => setFolderForm({ ...folderForm, orderIndex: Number(e.target.value) || 1 })}
+                    className="w-full h-9 px-3 border border-slate-200 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={folderForm.isPublished}
+                    onChange={e => setFolderForm({ ...folderForm, isPublished: e.target.checked })}
+                    className="w-4 h-4 rounded text-emerald-600"
+                  />
+                  Published (visible to students)
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={folderForm.isFreePreview}
+                    onChange={e => setFolderForm({ ...folderForm, isFreePreview: e.target.checked })}
+                    className="w-4 h-4 rounded text-emerald-600 mt-0.5 shrink-0"
+                  />
+                  <span>
+                    <span className="font-semibold text-emerald-900 block">
+                      Default new items as Free Preview
+                    </span>
+                    <span className="text-[11px] text-emerald-700">
+                      Each file/item inside still has its own Free Preview lock.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFolderModal(false)}
+                  className="px-4 py-2 border border-slate-200 text-slate-700 font-semibold rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingFolder}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg disabled:opacity-60 cursor-pointer"
+                >
+                  {savingFolder ? 'Saving...' : editingFolder ? 'Save Folder' : 'Create Folder'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Create/Edit Section Item Modal */}
       {showItemModal && selectedSection && (
         <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                {editingItem ? 'Edit Item' : `Add Item to ${selectedSection.title}`}
+                {editingItem ? 'Edit Item' : `Add Item to ${activeFolder ? activeFolder.title : selectedSection.title}`}
               </h3>
               <button
                 type="button"
@@ -778,6 +1200,24 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                   />
                 </div>
               </div>
+
+              {sectionFolders.length > 0 && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Folder Location</label>
+                  <select
+                    value={itemForm.folderId}
+                    onChange={e => setItemForm({ ...itemForm, folderId: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value="">{selectedSection.title} (Root)</option>
+                    {sectionFolders.map(fld => (
+                      <option key={fld.id} value={fld.id}>
+                        {buildFolderPath(sectionFolders, fld.id).map(n => n.title).join(' / ')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Title</label>

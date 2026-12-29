@@ -15,6 +15,7 @@ import { db, handleFirestoreError, OperationType } from './config';
 import {
   CourseSection,
   CourseSectionAccent,
+  CourseSectionFolder,
   CourseSectionIconKey,
   CourseSectionItem,
   CourseSectionItemType,
@@ -69,6 +70,25 @@ function mapSection(docId: string, courseId: string, data: Record<string, unknow
   };
 }
 
+function mapSectionFolder(
+  docId: string,
+  courseId: string,
+  data: Record<string, unknown>
+): CourseSectionFolder {
+  return {
+    id: String(data.id || docId),
+    courseId: String(data.courseId || courseId),
+    sectionId: String(data.sectionId || ''),
+    parentFolderId: typeof data.parentFolderId === 'string' && data.parentFolderId ? data.parentFolderId : '',
+    title: String(data.title || 'Folder'),
+    description: typeof data.description === 'string' ? data.description : '',
+    orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : 1,
+    isFreePreview: Boolean(data.isFreePreview),
+    isPublished: data.isPublished !== false,
+    updatedAt: toIso(data.updatedAt),
+  };
+}
+
 function mapSectionItem(
   docId: string,
   courseId: string,
@@ -79,6 +99,7 @@ function mapSectionItem(
     id: String(data.id || docId),
     courseId: String(data.courseId || courseId),
     sectionId: String(data.sectionId || ''),
+    folderId: typeof data.folderId === 'string' && data.folderId ? data.folderId : '',
     itemType: VALID_ITEM_TYPES.includes(typeRaw) ? typeRaw : 'resource',
     title: String(data.title || ''),
     body: typeof data.body === 'string' ? data.body : undefined,
@@ -107,6 +128,29 @@ export async function fetchCourseSections(courseId: string, max = 50): Promise<C
     const snap = await getDocs(q);
     return snap.docs
       .map(d => mapSection(d.id, courseId, d.data() as Record<string, unknown>))
+      .sort((a, b) => a.orderIndex - b.orderIndex || a.title.localeCompare(b.title));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function fetchCourseSectionFolders(
+  courseId: string,
+  options?: { sectionId?: string; max?: number }
+): Promise<CourseSectionFolder[]> {
+  if (!courseId) return [];
+  const path = `courses/${courseId}/sectionFolders`;
+  const max = Math.min(options?.max ?? 200, 300);
+  try {
+    const constraints = [where('isPublished', '==', true)];
+    if (options?.sectionId) {
+      constraints.push(where('sectionId', '==', options.sectionId));
+    }
+    const q = query(collection(db, path), ...constraints, limit(max));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => mapSectionFolder(d.id, courseId, d.data() as Record<string, unknown>))
       .sort((a, b) => a.orderIndex - b.orderIndex || a.title.localeCompare(b.title));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -266,6 +310,136 @@ export async function adminDeleteCourseSection(
   }
 }
 
+// ============================================================================
+// SECTION FOLDERS (supports nested folders inside any custom section)
+// ============================================================================
+
+export async function adminFetchCourseSectionFolders(
+  courseId: string,
+  sectionId?: string
+): Promise<CourseSectionFolder[]> {
+  if (!courseId) return [];
+  const path = `courses/${courseId}/sectionFolders`;
+  try {
+    const q = sectionId
+      ? query(collection(db, path), where('sectionId', '==', sectionId), limit(250))
+      : query(collection(db, path), limit(300));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(d => mapSectionFolder(d.id, courseId, d.data() as Record<string, unknown>))
+      .sort((a, b) => a.orderIndex - b.orderIndex || a.title.localeCompare(b.title));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    throw error;
+  }
+}
+
+export async function adminSaveCourseSectionFolder(
+  courseId: string,
+  input: Omit<CourseSectionFolder, 'id' | 'courseId' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const safeSectionId = sanitizeId(input.sectionId, 'sec');
+  const id = existingId
+    ? sanitizeId(existingId, 'fld')
+    : sanitizeId(`fld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, 'fld');
+  const path = `courses/${safeCourseId}/sectionFolders/${id}`;
+
+  const cleanTitle = input.title.trim().slice(0, 120);
+  if (!cleanTitle) {
+    throw new Error('Folder name is required.');
+  }
+  const parentFolderId = (input.parentFolderId || '').trim()
+    ? sanitizeId(input.parentFolderId!.trim(), 'fld')
+    : '';
+  const safeParent = parentFolderId && parentFolderId !== id ? parentFolderId : '';
+  const orderIndex = Math.max(1, Math.min(500, Math.round(Number(input.orderIndex) || 1)));
+
+  const fields: Record<string, unknown> = {
+    parentFolderId: safeParent,
+    title: cleanTitle,
+    description: (input.description || '').trim().slice(0, 300),
+    orderIndex,
+    isFreePreview: Boolean(input.isFreePreview),
+    isPublished: Boolean(input.isPublished),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, path), fields);
+      await writeAuditLog(
+        'update_section_folder',
+        'course',
+        safeCourseId,
+        `Updated folder "${cleanTitle}"`
+      );
+    } else {
+      await setDoc(doc(db, path), {
+        id,
+        courseId: safeCourseId,
+        sectionId: safeSectionId,
+        ...fields,
+      });
+      await writeAuditLog(
+        'create_section_folder',
+        'course',
+        safeCourseId,
+        `Created folder "${cleanTitle}"`
+      );
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function adminToggleCourseSectionFolderFreePreview(
+  courseId: string,
+  folderId: string,
+  isFreePreview: boolean,
+  title: string
+): Promise<void> {
+  const path = `courses/${courseId}/sectionFolders/${folderId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      isFreePreview,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      'toggle_folder_preview',
+      'course',
+      courseId,
+      `${isFreePreview ? 'Enabled' : 'Disabled'} Free Preview for folder "${title}"`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function adminDeleteCourseSectionFolder(
+  courseId: string,
+  folderId: string,
+  title: string
+): Promise<void> {
+  const path = `courses/${courseId}/sectionFolders/${folderId}`;
+  try {
+    await deleteDoc(doc(db, path));
+    await writeAuditLog(
+      'delete_section_folder',
+      'course',
+      courseId,
+      `Deleted folder "${title}"`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
 export async function adminFetchCourseSectionItems(
   courseId: string,
   sectionId?: string
@@ -311,7 +485,11 @@ export async function adminSaveCourseSectionItem(
     : 'resource';
   const orderIndex = Math.max(1, Math.min(500, Math.round(Number(input.orderIndex) || 1)));
 
+  const cleanFolderId = (input.folderId || '').trim()
+    ? sanitizeId(input.folderId!.trim(), 'fld')
+    : '';
   const fields: Record<string, unknown> = {
+    folderId: cleanFolderId,
     itemType,
     title: cleanTitle,
     body: (input.body || '').trim().slice(0, 4000),

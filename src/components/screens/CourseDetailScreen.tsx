@@ -5,6 +5,7 @@ import {
   CourseChapter,
   CourseItem,
   CourseSection,
+  CourseSectionFolder,
   CourseSectionItem,
   ManagedCourse,
 } from '../../types';
@@ -15,6 +16,7 @@ import {
   subscribeCourseItems,
 } from '../../firebase/adminService';
 import {
+  fetchCourseSectionFolders,
   fetchCourseSectionItems,
   fetchCourseSections,
 } from '../../firebase/courseSectionService';
@@ -123,7 +125,9 @@ export const CourseDetailScreen: React.FC = () => {
   const [chapters, setChapters] = useState<CourseChapter[]>([]);
   const [items, setItems] = useState<CourseItem[]>([]);
   const [customSections, setCustomSections] = useState<CourseSection[]>([]);
+  const [customSectionFolders, setCustomSectionFolders] = useState<CourseSectionFolder[]>([]);
   const [customSectionItems, setCustomSectionItems] = useState<CourseSectionItem[]>([]);
+  const [activeCustomFolderId, setActiveCustomFolderId] = useState('');
   const [batchNotices, setBatchNotices] = useState<BatchNotice[]>([]);
   const [loadingContent, setLoadingContent] = useState(false);
 
@@ -143,6 +147,7 @@ export const CourseDetailScreen: React.FC = () => {
       setChapters([]);
       setItems([]);
       setCustomSections([]);
+      setCustomSectionFolders([]);
       setCustomSectionItems([]);
       setLoadingContent(false);
       return;
@@ -163,6 +168,14 @@ export const CourseDetailScreen: React.FC = () => {
       })
       .catch(() => {
         if (!cancelled) setCustomSections([]);
+      });
+
+    fetchCourseSectionFolders(course.id)
+      .then(fldList => {
+        if (!cancelled) setCustomSectionFolders(fldList);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomSectionFolders([]);
       });
 
     fetchCourseSectionItems(course.id, hasFullAccess ? undefined : { previewOnly: true })
@@ -210,6 +223,7 @@ export const CourseDetailScreen: React.FC = () => {
     setSelectedSection(null);
     setSelectedSubject(null);
     setSelectedChapter(null);
+    setActiveCustomFolderId('');
     setActivePlayerLectureId(null);
     setSelectedAnswers({});
     setCheckedQuestions({});
@@ -365,8 +379,14 @@ export const CourseDetailScreen: React.FC = () => {
       setSelectedSubject(null);
       return;
     }
+    if (activeCustomFolderId) {
+      const currentFld = customSectionFolders.find(f => f.id === activeCustomFolderId);
+      setActiveCustomFolderId(currentFld?.parentFolderId || '');
+      return;
+    }
     if (selectedSection) {
       setSelectedSection(null);
+      setActiveCustomFolderId('');
       return;
     }
     goBackToCourses();
@@ -461,8 +481,36 @@ export const CourseDetailScreen: React.FC = () => {
   const activeCustomSection = selectedSection?.startsWith('custom:')
     ? customSections.find(sec => `custom:${sec.id}` === selectedSection) || null
     : null;
+  const activeCustomSectionFolders = activeCustomSection
+    ? customSectionFolders.filter(f => f.sectionId === activeCustomSection.id)
+    : [];
+  const activeCustomFolderPath = (() => {
+    const byId = new Map(activeCustomSectionFolders.map(f => [f.id, f]));
+    const chain: CourseSectionFolder[] = [];
+    const seen = new Set<string>();
+    let cursor = activeCustomFolderId;
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      const node = byId.get(cursor);
+      if (!node) break;
+      chain.unshift(node);
+      cursor = node.parentFolderId || '';
+    }
+    return chain;
+  })();
+  const activeCustomFolder =
+    activeCustomFolderPath.length > 0
+      ? activeCustomFolderPath[activeCustomFolderPath.length - 1]
+      : null;
+  const visibleCustomFolders = activeCustomSection
+    ? activeCustomSectionFolders.filter(f => (f.parentFolderId || '') === activeCustomFolderId)
+    : [];
   const activeCustomSectionItems = activeCustomSection
-    ? customSectionItems.filter(it => it.sectionId === activeCustomSection.id)
+    ? customSectionItems.filter(
+        it =>
+          it.sectionId === activeCustomSection.id &&
+          (it.folderId || '') === activeCustomFolderId
+      )
     : [];
 
   // Dynamic breadcrumb / header title
@@ -1786,43 +1834,125 @@ export const CourseDetailScreen: React.FC = () => {
         {/* ================================================================= */}
         {activeCustomSection && (
           <div className="space-y-3">
-            {activeCustomSection.subtitle && (
-              <div className="bg-white border border-slate-200/80 rounded-2xl px-5 py-3.5 text-xs text-slate-600 leading-relaxed">
-                {activeCustomSection.subtitle}
+            {/* Subtitle or Breadcrumb */}
+            {(activeCustomSection.subtitle || activeCustomFolderPath.length > 0) && (
+              <div className="bg-white border border-slate-200/80 rounded-2xl px-5 py-3.5 space-y-2">
+                {activeCustomFolderPath.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setActiveCustomFolderId('')}
+                      className="font-semibold text-slate-500 hover:text-emerald-700 cursor-pointer"
+                    >
+                      {activeCustomSection.title}
+                    </button>
+                    {activeCustomFolderPath.map((node, idx) => {
+                      const isLast = idx === activeCustomFolderPath.length - 1;
+                      return (
+                        <React.Fragment key={node.id}>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <button
+                            type="button"
+                            onClick={() => setActiveCustomFolderId(node.id)}
+                            className={`font-semibold truncate max-w-[180px] cursor-pointer hover:text-emerald-700 ${
+                              isLast ? 'text-slate-900' : 'text-slate-500'
+                            }`}
+                          >
+                            {node.title}
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                )}
+                {(activeCustomFolder?.description || (!activeCustomFolder && activeCustomSection.subtitle)) && (
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {activeCustomFolder?.description || activeCustomSection.subtitle}
+                  </p>
+                )}
               </div>
             )}
 
-            {activeCustomSectionItems.length === 0 ? (
-              <div className="bg-white border border-slate-200/80 rounded-2xl p-10 text-center space-y-2">
-                {hasFullAccess ? (
-                  <>
-                    <FolderOpen className="w-6 h-6 text-slate-400 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-900">
-                      No content in {activeCustomSection.title} yet
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Items added from Admin Panel → Course Content → Custom Sections will appear here.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-6 h-6 text-amber-600 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-900">
-                      {activeCustomSection.title} Locked
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Buy this batch to unlock all content inside this section.
-                    </p>
+            {/* Subfolders inside this section / folder */}
+            {visibleCustomFolders.length > 0 && (
+              <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden divide-y divide-slate-100">
+                {visibleCustomFolders.map(fld => {
+                  const subCount = activeCustomSectionFolders.filter(f => f.parentFolderId === fld.id).length;
+                  const directItemCount = customSectionItems.filter(
+                    it => it.sectionId === fld.sectionId && (it.folderId || '') === fld.id
+                  ).length;
+                  return (
                     <button
+                      key={fld.id}
                       type="button"
-                      onClick={() => setShowCheckout(true)}
-                      className="mt-2 px-4 py-2 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      onClick={() => setActiveCustomFolderId(fld.id)}
+                      className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-slate-50 text-left transition-colors cursor-pointer group"
                     >
-                      Buy Batch · ₹{course.price.toLocaleString('en-IN')}
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                          <Folder className="w-5 h-5 fill-amber-100" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition-colors truncate">
+                            {fld.title}
+                          </div>
+                          <div className="text-xs text-slate-500 tabular-nums mt-0.5 truncate">
+                            {[
+                              subCount > 0 ? `${subCount} folder${subCount === 1 ? '' : 's'}` : '',
+                              directItemCount > 0
+                                ? `${directItemCount} ${hasFullAccess ? 'item' : 'preview'}${directItemCount === 1 ? '' : 's'}`
+                                : !hasFullAccess
+                                ? 'Tap to check preview'
+                                : 'Open folder',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                     </button>
-                  </>
-                )}
+                  );
+                })}
               </div>
+            )}
+
+            {/* Items at current level */}
+            {activeCustomSectionItems.length === 0 ? (
+              visibleCustomFolders.length === 0 && (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-10 text-center space-y-2">
+                  {hasFullAccess ? (
+                    <>
+                      <FolderOpen className="w-6 h-6 text-slate-400 mx-auto" />
+                      <p className="text-sm font-semibold text-slate-900">
+                        {activeCustomFolder
+                          ? `Folder "${activeCustomFolder.title}" is empty`
+                          : `No content in ${activeCustomSection.title} yet`}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Items added from Admin Panel → Course Content → Custom Sections will appear here.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-6 h-6 text-amber-600 mx-auto" />
+                      <p className="text-sm font-semibold text-slate-900">
+                        {activeCustomFolder ? activeCustomFolder.title : activeCustomSection.title} Locked
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Buy this batch to unlock all content inside this {activeCustomFolder ? 'folder' : 'section'}.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowCheckout(true)}
+                        className="mt-2 px-4 py-2 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Buy Batch · ₹{course.price.toLocaleString('en-IN')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )
             ) : (
               <div className="space-y-3">
                 {activeCustomSectionItems.map(item => {
