@@ -30,6 +30,7 @@ import {
 } from '../../utils/courseMeta';
 import { formatScheduledDate } from '../../utils/lectureVideo';
 import { LecturePlayerModal } from '../course/LecturePlayerModal';
+import { CourseSectionsPanel } from './CourseSectionsPanel';
 import {
   BookOpen,
   Edit2,
@@ -37,6 +38,7 @@ import {
   Eye,
   FileText,
   FolderOpen,
+  FolderPlus,
   HelpCircle,
   Layers,
   Lock,
@@ -95,6 +97,7 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
   const [selectedSubject, setSelectedSubject] = useState<string>('');
   const [selectedChapterId, setSelectedChapterId] = useState<string>('');
   const [activeItemTab, setActiveItemTab] = useState<CourseItemType>('lecture');
+  const [managerView, setManagerView] = useState<'subjects' | 'sections'>('subjects');
   const [showAddSubjectBar, setShowAddSubjectBar] = useState(false);
   const [newSubjectInput, setNewSubjectInput] = useState('');
   const [savingSubjects, setSavingSubjects] = useState(false);
@@ -580,6 +583,35 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
           </div>
         </div>
 
+        {/* Mode Switcher: Subjects & Chapters vs Custom Sections */}
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-fit">
+          <button
+            type="button"
+            onClick={() => setManagerView('subjects')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              managerView === 'subjects'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            Subjects &amp; Chapters
+          </button>
+          <button
+            type="button"
+            onClick={() => setManagerView('sections')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              managerView === 'sections'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+            Custom Sections
+          </button>
+        </div>
+
+        {managerView === 'subjects' && (
         <div className="space-y-2.5">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             {subjects.map(sub => {
@@ -688,8 +720,17 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
 
+      {managerView === 'sections' && selectedCourse ? (
+        <CourseSectionsPanel
+          course={selectedCourse}
+          onToast={onToast}
+          onConfirm={onConfirm}
+        />
+      ) : (
+      <>
       {/* Main Split: Chapters (Left) | Chapter Content (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Chapters List */}
@@ -1591,6 +1632,8 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
             loadCourseContent(selectedCourseId);
           }}
         />
+      )}
+      </>
       )}
     </div>
   );

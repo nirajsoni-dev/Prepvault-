@@ -1,12 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { BatchNotice, CourseChapter, CourseItem, ManagedCourse } from '../../types';
+import {
+  BatchNotice,
+  CourseChapter,
+  CourseItem,
+  CourseSection,
+  CourseSectionItem,
+  ManagedCourse,
+} from '../../types';
 import {
   fetchBatchNotices,
   fetchCourseChapters,
   isSafeHttpUrl,
   subscribeCourseItems,
 } from '../../firebase/adminService';
+import {
+  fetchCourseSectionItems,
+  fetchCourseSections,
+} from '../../firebase/courseSectionService';
+import {
+  getCourseSectionIcon,
+  getCourseSectionTint,
+} from '../../utils/courseSections';
+import { VideoSolutionPlayer } from '../common/VideoSolutionPlayer';
 import {
   formatCourseExamsLabel,
   getCourseExamIds,
@@ -45,7 +61,7 @@ import {
   Zap,
 } from 'lucide-react';
 
-type CourseSectionId = 'subjects' | 'tests' | 'resources' | 'notices';
+type CourseSectionId = 'subjects' | 'tests' | 'resources' | 'notices' | `custom:${string}`;
 type ChapterContentTab = 'lecture' | 'note' | 'question';
 
 const COURSE_TYPE_LABEL: Record<ManagedCourse['courseType'], string> = {
@@ -106,6 +122,8 @@ export const CourseDetailScreen: React.FC = () => {
   // Firestore course content state
   const [chapters, setChapters] = useState<CourseChapter[]>([]);
   const [items, setItems] = useState<CourseItem[]>([]);
+  const [customSections, setCustomSections] = useState<CourseSection[]>([]);
+  const [customSectionItems, setCustomSectionItems] = useState<CourseSectionItem[]>([]);
   const [batchNotices, setBatchNotices] = useState<BatchNotice[]>([]);
   const [loadingContent, setLoadingContent] = useState(false);
 
@@ -124,6 +142,8 @@ export const CourseDetailScreen: React.FC = () => {
     if (!course?.id) {
       setChapters([]);
       setItems([]);
+      setCustomSections([]);
+      setCustomSectionItems([]);
       setLoadingContent(false);
       return;
     }
@@ -135,6 +155,22 @@ export const CourseDetailScreen: React.FC = () => {
       })
       .catch(() => {
         if (!cancelled) setChapters([]);
+      });
+
+    fetchCourseSections(course.id)
+      .then(secList => {
+        if (!cancelled) setCustomSections(secList);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomSections([]);
+      });
+
+    fetchCourseSectionItems(course.id, hasFullAccess ? undefined : { previewOnly: true })
+      .then(list => {
+        if (!cancelled) setCustomSectionItems(list);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomSectionItems([]);
       });
 
     if (isEnrolled || isAdmin) {
@@ -412,7 +448,22 @@ export const CourseDetailScreen: React.FC = () => {
       icon: Bell,
       tint: 'bg-amber-50 text-amber-600',
     },
+    ...customSections.map(sec => ({
+      id: `custom:${sec.id}` as CourseSectionId,
+      title: sec.title,
+      subtitle: sec.subtitle || 'Course section',
+      count: customSectionItems.filter(it => it.sectionId === sec.id).length,
+      icon: getCourseSectionIcon(sec.iconKey),
+      tint: getCourseSectionTint(sec.accentColor),
+    })),
   ];
+
+  const activeCustomSection = selectedSection?.startsWith('custom:')
+    ? customSections.find(sec => `custom:${sec.id}` === selectedSection) || null
+    : null;
+  const activeCustomSectionItems = activeCustomSection
+    ? customSectionItems.filter(it => it.sectionId === activeCustomSection.id)
+    : [];
 
   // Dynamic breadcrumb / header title
   let headerEyebrow = `${examsLabel} · ${COURSE_TYPE_LABEL[course.courseType] || 'Program'}`;
@@ -445,6 +496,9 @@ export const CourseDetailScreen: React.FC = () => {
   } else if (selectedSection === 'notices') {
     headerEyebrow = course.title;
     headerTitle = 'Notices';
+  } else if (activeCustomSection) {
+    headerEyebrow = course.title;
+    headerTitle = activeCustomSection.title;
   }
 
   return (
@@ -1724,6 +1778,106 @@ export const CourseDetailScreen: React.FC = () => {
                 ))
               )}
             </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* CUSTOM ADMIN-CREATED COURSE SECTIONS                              */}
+        {/* ================================================================= */}
+        {activeCustomSection && (
+          <div className="space-y-3">
+            {activeCustomSection.subtitle && (
+              <div className="bg-white border border-slate-200/80 rounded-2xl px-5 py-3.5 text-xs text-slate-600 leading-relaxed">
+                {activeCustomSection.subtitle}
+              </div>
+            )}
+
+            {activeCustomSectionItems.length === 0 ? (
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-10 text-center space-y-2">
+                {hasFullAccess ? (
+                  <>
+                    <FolderOpen className="w-6 h-6 text-slate-400 mx-auto" />
+                    <p className="text-sm font-semibold text-slate-900">
+                      No content in {activeCustomSection.title} yet
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Items added from Admin Panel → Course Content → Custom Sections will appear here.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-6 h-6 text-amber-600 mx-auto" />
+                    <p className="text-sm font-semibold text-slate-900">
+                      {activeCustomSection.title} Locked
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Buy this batch to unlock all content inside this section.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowCheckout(true)}
+                      className="mt-2 px-4 py-2 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Buy Batch · ₹{course.price.toLocaleString('en-IN')}
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {activeCustomSectionItems.map(item => {
+                  const safeUrl = item.url && isSafeHttpUrl(item.url) ? item.url : '';
+                  return (
+                    <div
+                      key={item.id}
+                      className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-3"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="font-mono uppercase font-semibold text-slate-500">
+                              {item.itemType}
+                            </span>
+                            {item.durationLabel && (
+                              <span className="text-slate-500">· {item.durationLabel}</span>
+                            )}
+                            {!hasFullAccess && item.isFreePreview && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                                Free Preview
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                            {item.title}
+                          </h3>
+                          {item.body && (
+                            <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line pt-0.5">
+                              {item.body}
+                            </p>
+                          )}
+                        </div>
+
+                        {safeUrl && item.itemType !== 'video' && (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3.5 py-2 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open
+                          </a>
+                        )}
+                      </div>
+
+                      {safeUrl && item.itemType === 'video' && (
+                        <VideoSolutionPlayer src={safeUrl} title={item.title} />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

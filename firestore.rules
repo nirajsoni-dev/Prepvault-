@@ -851,6 +851,56 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidCourseSection(data, courseId, sectionId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'title', 'subtitle', 'iconKey',
+               'accentColor', 'orderIndex', 'isPublished', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'title', 'subtitle', 'iconKey',
+               'accentColor', 'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == sectionId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidStringBounds(data.title, 2, 100) &&
+             isValidStringBounds(data.subtitle, 0, 200) &&
+             data.iconKey is string && data.iconKey in [
+               'folder', 'book', 'video', 'file', 'link',
+               'calendar', 'sparkles', 'message', 'award', 'help'
+             ] &&
+             data.accentColor is string && data.accentColor in [
+               'indigo', 'emerald', 'sky', 'amber', 'rose', 'slate'
+             ] &&
+             data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 100 &&
+             (!('isFreePreview' in data) || data.isFreePreview is bool) &&
+             data.isPublished is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCourseSectionItem(data, courseId, itemId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'sectionId', 'itemType',
+               'title', 'orderIndex', 'isPublished', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'sectionId', 'itemType',
+               'title', 'body', 'url', 'durationLabel',
+               'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == itemId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidId(data.sectionId) &&
+             data.itemType is string && data.itemType in ['note', 'video', 'resource', 'link'] &&
+             isValidStringBounds(data.title, 1, 160) &&
+             (!('body' in data) || isValidStringBounds(data.body, 0, 4000)) &&
+             (!('url' in data) || (data.url is string && data.url.size() <= 600 && (data.url == '' || data.url.matches('^https?://.+')))) &&
+             (!('durationLabel' in data) || isValidStringBounds(data.durationLabel, 0, 40)) &&
+             data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
+             (!('isFreePreview' in data) || data.isFreePreview is bool) &&
+             data.isPublished is bool &&
+             data.updatedAt is timestamp;
+    }
+
     function isValidLiveMessage(data, courseId, itemId, messageId) {
       return data.keys().hasAll([
                'id', 'courseId', 'itemId', 'senderUid',
@@ -1719,6 +1769,74 @@ service cloud.firestore {
                            'subject', 'title', 'orderIndex', 'summary', 'isFreePreview', 'isPublished', 'updatedAt'
                          ]);
         allow delete: if isValidId(courseId) && isValidId(chapterId) &&
+                         canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+      }
+
+      // Custom Admin-Created Course Sections (e.g. DPP Sheets, Formula Sheets, Schedule, Doubt Sessions)
+      match /sections/{sectionId} {
+        allow get: if isValidId(courseId) && isValidId(sectionId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow list: if isValidId(courseId) && (
+          existing().isPublished == true ||
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId)
+        );
+        allow create: if isValidId(courseId) && isValidId(sectionId) &&
+                         isValidCourseSection(incoming(), courseId, sectionId) &&
+                         incoming().updatedAt == request.time &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow update: if isValidId(courseId) && isValidId(sectionId) &&
+                         isValidCourseSection(incoming(), courseId, sectionId) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                         incoming().id == existing().id &&
+                         incoming().courseId == existing().courseId &&
+                         incoming().updatedAt == request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'subtitle', 'iconKey', 'accentColor',
+                           'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
+                         ]);
+        allow delete: if isValidId(courseId) && isValidId(sectionId) &&
+                         canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+      }
+
+      // Custom Section Items (Strictly gated on paid courses like /items/)
+      match /sectionItems/{itemId} {
+        allow get: if isValidId(courseId) && isValidId(itemId) && (
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
+          (existing().isPublished == true && (
+            isFreeCourse(courseId) ||
+            hasActiveEnrollment(courseId) ||
+            existing().isFreePreview == true
+          ))
+        );
+        allow list: if isValidId(courseId) && (
+          canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
+          (existing().isPublished == true && (
+            isFreeCourse(courseId) ||
+            hasActiveEnrollment(courseId) ||
+            existing().isFreePreview == true
+          ))
+        );
+        allow create: if isValidId(courseId) && isValidId(itemId) &&
+                         isValidCourseSectionItem(incoming(), courseId, itemId) &&
+                         incoming().updatedAt == request.time &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)) &&
+                         exists(/databases/$(database)/documents/courses/$(courseId)/sections/$(incoming().sectionId)) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        allow update: if isValidId(courseId) && isValidId(itemId) &&
+                         isValidCourseSectionItem(incoming(), courseId, itemId) &&
+                         canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                         incoming().id == existing().id &&
+                         incoming().courseId == existing().courseId &&
+                         incoming().sectionId == existing().sectionId &&
+                         incoming().updatedAt == request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'itemType', 'title', 'body', 'url', 'durationLabel',
+                           'orderIndex', 'isFreePreview', 'isPublished', 'updatedAt'
+                         ]);
+        allow delete: if isValidId(courseId) && isValidId(itemId) &&
                          canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
       }
 

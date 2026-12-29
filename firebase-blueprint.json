@@ -416,6 +416,44 @@
       },
       "required": ["id", "courseId", "chapterId", "subject", "itemType", "title", "orderIndex", "isPublished", "updatedAt"]
     },
+    "CourseSection": {
+      "title": "CourseSection",
+      "description": "Custom admin-created section inside a course (e.g. DPP, Formula Sheets, Schedule, Doubt Sessions)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "iconKey": { "type": "string", "enum": ["folder", "book", "video", "file", "link", "calendar", "sparkles", "message", "award", "help"] },
+        "accentColor": { "type": "string", "enum": ["indigo", "emerald", "sky", "amber", "rose", "slate"] },
+        "orderIndex": { "type": "number" },
+        "isFreePreview": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "title", "subtitle", "iconKey", "accentColor", "orderIndex", "isPublished", "updatedAt"]
+    },
+    "CourseSectionItem": {
+      "title": "CourseSectionItem",
+      "description": "Content item (note, video, PDF/resource, or link) inside a custom course section",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sectionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemType": { "type": "string", "enum": ["note", "video", "resource", "link"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "url": { "type": "string", "maxLength": 600 },
+        "durationLabel": { "type": "string", "maxLength": 40 },
+        "orderIndex": { "type": "number" },
+        "isFreePreview": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "sectionId", "itemType", "title", "orderIndex", "isPublished", "updatedAt"]
+    },
     "LiveLectureMessage": {
       "title": "LiveLectureMessage",
       "description": "Real-time student doubt or teacher message inside a live lecture room",
@@ -808,6 +846,14 @@
     "/courses/{courseId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/CourseItem" },
       "description": "Admin-managed lectures, notes, resources, and practice questions within a course chapter"
+    },
+    "/courses/{courseId}/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/CourseSection" },
+      "description": "Admin-created custom sections inside a course"
+    },
+    "/courses/{courseId}/sectionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CourseSectionItem" },
+      "description": "Content items inside custom course sections with paid-course gating"
     },
     "/courses/{courseId}/items/{itemId}/liveMessages/{messageId}": {
       "schema": { "$ref": "#/entities/LiveLectureMessage" },

@@ -557,6 +557,56 @@ export interface CourseChapter {
   updatedAt?: string | null;
 }
 
+export type CourseSectionIconKey =
+  | 'folder'
+  | 'book'
+  | 'video'
+  | 'file'
+  | 'link'
+  | 'calendar'
+  | 'sparkles'
+  | 'message'
+  | 'award'
+  | 'help';
+
+export type CourseSectionAccent =
+  | 'indigo'
+  | 'emerald'
+  | 'sky'
+  | 'amber'
+  | 'rose'
+  | 'slate';
+
+export type CourseSectionItemType = 'note' | 'video' | 'resource' | 'link';
+
+export interface CourseSection {
+  id: string;
+  courseId: string;
+  title: string;
+  subtitle: string;
+  iconKey: CourseSectionIconKey;
+  accentColor: CourseSectionAccent;
+  orderIndex: number;
+  isFreePreview?: boolean;
+  isPublished: boolean;
+  updatedAt?: string | null;
+}
+
+export interface CourseSectionItem {
+  id: string;
+  courseId: string;
+  sectionId: string;
+  itemType: CourseSectionItemType;
+  title: string;
+  body?: string;
+  url?: string;
+  durationLabel?: string;
+  orderIndex: number;
+  isFreePreview?: boolean;
+  isPublished: boolean;
+  updatedAt?: string | null;
+}
+
 export type LiveLectureStatus = 'scheduled' | 'live' | 'ended';
 export type LiveBroadcastMode = 'native' | 'external';
 export type LiveBroadcastSource = 'camera' | 'screen' | 'board';
