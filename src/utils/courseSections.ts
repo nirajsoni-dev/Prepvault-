@@ -50,6 +50,7 @@ export const COURSE_SECTION_ITEM_TYPES: {
   shortLabel: string;
 }[] = [
   { id: 'resource', label: 'PDF / File / Sheet', shortLabel: 'PDF / File' },
+  { id: 'dpp', label: 'DPP Sheet (Quiz + PDF)', shortLabel: 'DPP Sheet' },
   { id: 'video', label: 'Video / Recorded Class', shortLabel: 'Video' },
   { id: 'note', label: 'Text Note / Guide', shortLabel: 'Text Note' },
   { id: 'link', label: 'External Link', shortLabel: 'Link' },

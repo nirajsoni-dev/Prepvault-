@@ -275,6 +275,7 @@ export type AdminTab =
   | 'banners'
   | 'blogs'
   | 'xp_levels'
+  | 'catalog'
   | 'access';
 
 export type RoleAccent = 'emerald' | 'indigo' | 'amber' | 'sky' | 'rose' | 'violet' | 'teal' | 'orange' | 'slate';
@@ -577,7 +578,7 @@ export type CourseSectionAccent =
   | 'rose'
   | 'slate';
 
-export type CourseSectionItemType = 'note' | 'video' | 'resource' | 'link';
+export type CourseSectionItemType = 'note' | 'video' | 'resource' | 'link' | 'dpp';
 
 export interface CourseSection {
   id: string;
@@ -618,6 +619,43 @@ export interface CourseSectionItem {
   orderIndex: number;
   isFreePreview?: boolean;
   isPublished: boolean;
+  updatedAt?: string | null;
+}
+
+export interface DppSheetQuestion {
+  id: string;
+  courseId: string;
+  itemId: string;
+  questionCode?: string;
+  questionOrder: number;
+  questionText: string;
+  questionType: 'single' | 'numerical';
+  options?: { id: string; text: string }[];
+  correctAnswerText: string;
+  explanation: string;
+  videoSolutionUrl?: string;
+  difficulty: 'Easy' | 'Moderate' | 'Hard';
+  shift?: string;
+  year?: number;
+  updatedAt?: string | null;
+}
+
+export interface CustomClassLevel {
+  id: string;
+  name: string;
+  code: string;
+  order: number;
+  isActive: boolean;
+  updatedAt?: string | null;
+}
+
+export interface CustomExamCategory {
+  id: string;
+  name: string;
+  shortName: string;
+  code: string;
+  order: number;
+  isActive: boolean;
   updatedAt?: string | null;
 }
 

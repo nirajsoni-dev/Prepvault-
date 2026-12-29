@@ -9,6 +9,7 @@ import {
   ResourceKind,
 } from '../../types';
 import {
+  adminBulkUploadCourseQuestions,
   adminDeleteCourseChapter,
   adminDeleteCourseItem,
   adminFetchCourseChapters,
@@ -20,6 +21,7 @@ import {
   adminToggleItemFreePreview,
   adminUpdateCourseSubjects,
 } from '../../firebase/adminService';
+import { parseBulkQuestionsInput } from '../../utils/bulkQuestionParser';
 import { auth } from '../../firebase/config';
 import {
   QUICK_SUBJECT_SUGGESTIONS,
@@ -41,12 +43,14 @@ import {
   FolderPlus,
   HelpCircle,
   Layers,
+  Loader2,
   Lock,
   Play,
   Plus,
   Radio,
   Square,
   Trash2,
+  Upload,
   Video,
   X,
 } from 'lucide-react';
@@ -149,6 +153,13 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
   const [togglingLiveId, setTogglingLiveId] = useState<string | null>(null);
   const [togglingPreviewId, setTogglingPreviewId] = useState<string | null>(null);
 
+  // Bulk Practice Qs upload state
+  const [showBulkQModal, setShowBulkQModal] = useState(false);
+  const [bulkQMode, setBulkQMode] = useState<'pipe' | 'json'>('pipe');
+  const [bulkQText, setBulkQText] = useState('');
+  const [bulkQFreePreview, setBulkQFreePreview] = useState(false);
+  const [uploadingBulkQ, setUploadingBulkQ] = useState(false);
+
   useEffect(() => {
     if (defaultCourseId) {
       setSelectedCourseId(defaultCourseId);
@@ -212,6 +223,42 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
     () => items.filter(i => i.chapterId === selectedChapterId && i.itemType === activeItemTab),
     [items, selectedChapterId, activeItemTab]
   );
+
+  const bulkQParsed = useMemo(
+    () => parseBulkQuestionsInput(bulkQText, bulkQMode),
+    [bulkQText, bulkQMode]
+  );
+
+  const handleBulkUploadChapterQs = async () => {
+    if (!selectedCourseId || !selectedChapter) return;
+    if (bulkQParsed.error) {
+      onToast(bulkQParsed.error, 'error');
+      return;
+    }
+    if (bulkQParsed.items.length === 0) {
+      onToast('Paste at least one valid question first.', 'error');
+      return;
+    }
+    setUploadingBulkQ(true);
+    try {
+      const count = await adminBulkUploadCourseQuestions(
+        selectedCourseId,
+        selectedChapter.id,
+        selectedChapter.subject,
+        bulkQParsed.items,
+        chapterItems.length + 1,
+        bulkQFreePreview
+      );
+      setBulkQText('');
+      setShowBulkQModal(false);
+      onToast(`Uploaded ${count} practice questions to "${selectedChapter.title}"`);
+      await loadCourseContent(selectedCourseId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Bulk upload failed.', 'error');
+    } finally {
+      setUploadingBulkQ(false);
+    }
+  };
 
   const handleAddSubject = async (rawName: string) => {
     if (!selectedCourse) return;
@@ -877,14 +924,30 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                   <h3 className="text-base font-bold text-slate-900 truncate">{selectedChapter.title}</h3>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={openNewItem}
-                  className="px-3.5 py-2 bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add {activeItemTab === 'lecture' ? 'Lecture' : activeItemTab === 'note' ? 'Note' : activeItemTab === 'question' ? 'Question' : 'Resource'}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {activeItemTab === 'question' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkQText('');
+                        setBulkQFreePreview(Boolean(selectedChapter.isFreePreview));
+                        setShowBulkQModal(true);
+                      }}
+                      className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Bulk Upload
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openNewItem}
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add {activeItemTab === 'lecture' ? 'Lecture' : activeItemTab === 'note' ? 'Note' : activeItemTab === 'question' ? 'Question' : 'Resource'}
+                  </button>
+                </div>
               </div>
 
               {/* Content Type Tabs */}
@@ -1637,6 +1700,118 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
             loadCourseContent(selectedCourseId);
           }}
         />
+      )}
+      {showBulkQModal && selectedChapter && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 truncate">
+                  Bulk Upload Practice Qs · {selectedChapter.title}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Students get both Quiz Mode and Auto 2-Column Watermarked PDF with Answer Key &amp; QR Video Solutions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkQModal(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs overflow-y-auto">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBulkQMode('pipe')}
+                    className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                      bulkQMode === 'pipe'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Pipe Lines
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBulkQMode('json')}
+                    className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                      bulkQMode === 'json'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    JSON Array
+                  </button>
+                </div>
+                {bulkQParsed.items.length > 0 && (
+                  <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
+                    Ready: {bulkQParsed.items.length} Qs
+                    {bulkQParsed.items.some(i => i.videoSolutionUrl)
+                      ? ` · ${bulkQParsed.items.filter(i => i.videoSolutionUrl).length} video links`
+                      : ''}
+                  </span>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-500 font-mono leading-relaxed">
+                {bulkQMode === 'pipe'
+                  ? 'question | optA | optB | optC | optD | correct(a/b/c/d) | explanation | videoUrl(optional)'
+                  : '[{"questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://..."}]'}
+              </p>
+
+              <textarea
+                rows={8}
+                value={bulkQText}
+                onChange={e => setBulkQText(e.target.value)}
+                placeholder={
+                  bulkQMode === 'pipe'
+                    ? 'SI unit of work is?|Newton|Joule|Watt|Pascal|b|Work = Force x displacement (N.m = Joule).|https://youtu.be/example'
+                    : '[{"questionText":"SI unit of work is?","options":["Newton","Joule","Watt","Pascal"],"correctAnswerText":"b","explanation":"Work is measured in Joules."}]'
+                }
+                className="w-full p-3 border border-slate-200 rounded-lg font-mono text-[11px] focus:outline-none focus:border-emerald-500"
+              />
+
+              {bulkQParsed.error && (
+                <p className="text-[11px] font-semibold text-rose-600">{bulkQParsed.error}</p>
+              )}
+
+              <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={bulkQFreePreview}
+                  onChange={e => setBulkQFreePreview(e.target.checked)}
+                  className="w-4 h-4 rounded text-emerald-600"
+                />
+                Mark uploaded questions as Free Preview (visible before buying batch)
+              </label>
+
+              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkQModal(false)}
+                  className="px-4 py-2 border border-slate-200 text-slate-700 font-semibold rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingBulkQ || bulkQParsed.items.length === 0}
+                  onClick={handleBulkUploadChapterQs}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                >
+                  {uploadingBulkQ ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  {uploadingBulkQ
+                    ? 'Uploading...'
+                    : `Upload ${bulkQParsed.items.length || ''} Questions`.trim()}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
       </>
       )}

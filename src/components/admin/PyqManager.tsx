@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ExamType, ManagedSubject, PyqQuestion } from '../../types';
+import { CustomClassLevel, ExamType, ManagedSubject, PyqQuestion } from '../../types';
 import { EXAMS_LIST } from '../../data/mockData';
 import {
   adminBulkUploadPyqs,
@@ -32,6 +32,7 @@ import {
 interface PyqManagerProps {
   pyqs: PyqQuestion[];
   subjects: ManagedSubject[];
+  customClasses?: CustomClassLevel[];
   loading: boolean;
   allowedExamIds?: ExamType[];
   canDelete?: boolean;
@@ -77,6 +78,7 @@ type BulkInputItem = Omit<PyqQuestion, 'id' | 'createdBy' | 'createdAt' | 'updat
 export const PyqManager: React.FC<PyqManagerProps> = ({
   pyqs,
   subjects,
+  customClasses = [],
   loading,
   allowedExamIds,
   canDelete = true,
@@ -85,6 +87,25 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
   onToast,
   onConfirm,
 }) => {
+  const classOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const c of BATCH_CLASS_OPTIONS) {
+      if (!seen.has(c.toLowerCase())) {
+        seen.add(c.toLowerCase());
+        out.push(c);
+      }
+    }
+    for (const custom of customClasses) {
+      if (!custom.isActive) continue;
+      const name = (custom.name || '').trim();
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        out.push(name);
+      }
+    }
+    return out;
+  }, [customClasses]);
   const availableExams = useMemo(
     () =>
       allowedExamIds && allowedExamIds.length > 0
@@ -736,7 +757,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                     onChange={e => setForm({ ...form, classLevel: e.target.value })}
                     className="w-full h-9 px-2.5 border border-slate-200 rounded-lg bg-white"
                   >
-                    {BATCH_CLASS_OPTIONS.map(cl => (
+                    {classOptions.map(cl => (
                       <option key={cl} value={cl}>{cl}</option>
                     ))}
                   </select>
@@ -1094,7 +1115,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                     onChange={e => setBulkClassLevel(e.target.value)}
                     className="w-full h-9 px-2 border border-slate-200 rounded-lg bg-white"
                   >
-                    {BATCH_CLASS_OPTIONS.map(cl => (
+                    {classOptions.map(cl => (
                       <option key={cl} value={cl}>{cl}</option>
                     ))}
                   </select>

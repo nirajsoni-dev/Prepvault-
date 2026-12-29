@@ -20,6 +20,7 @@ import {
   fetchCourseSectionFolders,
   fetchCourseSectionItems,
   fetchCourseSections,
+  fetchDppSheetQuestions,
 } from '../../firebase/courseSectionService';
 import {
   getCourseSectionIcon,
@@ -56,6 +57,7 @@ import {
   GraduationCap,
   HelpCircle,
   Layers,
+  Loader2,
   Lock,
   Play,
   Radio,
@@ -133,6 +135,8 @@ export const CourseDetailScreen: React.FC = () => {
   const [customSectionFolders, setCustomSectionFolders] = useState<CourseSectionFolder[]>([]);
   const [customSectionItems, setCustomSectionItems] = useState<CourseSectionItem[]>([]);
   const [activeCustomFolderId, setActiveCustomFolderId] = useState('');
+  const [loadingDppItemId, setLoadingDppItemId] = useState<string | null>(null);
+  const [dppItemError, setDppItemError] = useState<Record<string, string>>({});
   const [batchNotices, setBatchNotices] = useState<BatchNotice[]>([]);
   const [loadingContent, setLoadingContent] = useState(false);
 
@@ -2101,6 +2105,136 @@ export const CourseDetailScreen: React.FC = () => {
                           )}
                         </div>
 
+                        {item.itemType === 'dpp' && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={loadingDppItemId === item.id}
+                              onClick={async () => {
+                                setLoadingDppItemId(item.id);
+                                setDppItemError(prev => ({ ...prev, [item.id]: '' }));
+                                try {
+                                  const qs = await fetchDppSheetQuestions(course.id, item.id);
+                                  if (qs.length === 0) {
+                                    setDppItemError(prev => ({
+                                      ...prev,
+                                      [item.id]: 'No questions uploaded in this DPP sheet yet.',
+                                    }));
+                                    return;
+                                  }
+                                  const examId = (course.examIds && course.examIds[0]) || course.examId || 'jee-main';
+                                  const converted: PyqQuestion[] = qs.map((q, idx) => ({
+                                    id: q.id,
+                                    questionCode: q.questionCode || buildQuestionCode(examId, course.title, course.classLevel || 'All', idx + 1),
+                                    questionOrder: q.questionOrder || idx + 1,
+                                    setKind: 'dpp',
+                                    classLevel: course.classLevel || 'All',
+                                    examId,
+                                    subject: course.title,
+                                    chapter: item.title,
+                                    year: q.year || new Date().getFullYear(),
+                                    shift: q.shift || '',
+                                    difficulty: q.difficulty || 'Moderate',
+                                    questionType: q.questionType || 'single',
+                                    questionText: q.questionText,
+                                    options: q.options || [],
+                                    correctAnswerText: q.correctAnswerText,
+                                    explanation: q.explanation || '',
+                                    videoSolutionUrl: q.videoSolutionUrl || '',
+                                    isActive: true,
+                                    createdBy: '',
+                                    createdAt: '',
+                                    updatedAt: '',
+                                  }));
+                                  startPyqPracticeSession({
+                                    title: `${item.title} (${course.title})`,
+                                    subject: course.title,
+                                    chapter: item.title,
+                                    questions: converted,
+                                    returnScreen: 'course_detail',
+                                  });
+                                } catch (err) {
+                                  setDppItemError(prev => ({
+                                    ...prev,
+                                    [item.id]: err instanceof Error ? err.message : 'Failed to load DPP questions.',
+                                  }));
+                                } finally {
+                                  setLoadingDppItemId(null);
+                                }
+                              }}
+                              className="px-3.5 py-2 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                            >
+                              {loadingDppItemId === item.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Play className="w-3 h-3 fill-current" />
+                              )}
+                              Quiz Mode
+                            </button>
+                            <button
+                              type="button"
+                              disabled={loadingDppItemId === item.id}
+                              onClick={async () => {
+                                setLoadingDppItemId(item.id);
+                                setDppItemError(prev => ({ ...prev, [item.id]: '' }));
+                                try {
+                                  const qs = await fetchDppSheetQuestions(course.id, item.id);
+                                  if (qs.length === 0) {
+                                    setDppItemError(prev => ({
+                                      ...prev,
+                                      [item.id]: 'No questions uploaded in this DPP sheet yet.',
+                                    }));
+                                    return;
+                                  }
+                                  const examId = (course.examIds && course.examIds[0]) || course.examId || 'jee-main';
+                                  const converted: PyqQuestion[] = qs.map((q, idx) => ({
+                                    id: q.id,
+                                    questionCode: q.questionCode || buildQuestionCode(examId, course.title, course.classLevel || 'All', idx + 1),
+                                    questionOrder: q.questionOrder || idx + 1,
+                                    setKind: 'dpp',
+                                    classLevel: course.classLevel || 'All',
+                                    examId,
+                                    subject: course.title,
+                                    chapter: item.title,
+                                    year: q.year || new Date().getFullYear(),
+                                    shift: q.shift || '',
+                                    difficulty: q.difficulty || 'Moderate',
+                                    questionType: q.questionType || 'single',
+                                    questionText: q.questionText,
+                                    options: q.options || [],
+                                    correctAnswerText: q.correctAnswerText,
+                                    explanation: q.explanation || '',
+                                    videoSolutionUrl: q.videoSolutionUrl || '',
+                                    isActive: true,
+                                    createdBy: '',
+                                    createdAt: '',
+                                    updatedAt: '',
+                                  }));
+                                  setDppPdfPayload({
+                                    title: item.title,
+                                    subject: course.title,
+                                    chapter: item.title,
+                                    year: new Date().getFullYear(),
+                                    setKind: 'dpp',
+                                    questions: converted,
+                                  });
+                                } catch (err) {
+                                  setDppItemError(prev => ({
+                                    ...prev,
+                                    [item.id]: err instanceof Error ? err.message : 'Failed to generate DPP PDF.',
+                                  }));
+                                } finally {
+                                  setLoadingDppItemId(null);
+                                }
+                              }}
+                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              Practice Mode (PDF)
+                            </button>
+                          </div>
+                        )}
+
                         {safeUrl && item.itemType !== 'video' && (
                           <a
                             href={safeUrl}
@@ -2113,6 +2247,12 @@ export const CourseDetailScreen: React.FC = () => {
                           </a>
                         )}
                       </div>
+
+                      {dppItemError[item.id] && (
+                        <p className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                          {dppItemError[item.id]}
+                        </p>
+                      )}
 
                       {safeUrl && item.itemType === 'video' && (
                         <VideoSolutionPlayer src={safeUrl} title={item.title} />

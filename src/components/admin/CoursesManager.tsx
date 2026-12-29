@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CourseTeacher, CourseType, ExamType, ManagedCourse, ManagedTest, StaffMember } from '../../types';
+import { CourseTeacher, CourseType, CustomClassLevel, ExamType, ManagedCourse, ManagedTest, StaffMember } from '../../types';
 import { EXAMS_LIST } from '../../data/mockData';
 import {
   adminDeleteCourse,
@@ -47,6 +47,7 @@ interface CoursesManagerProps {
   courses: ManagedCourse[];
   tests: ManagedTest[];
   staffMembers?: StaffMember[];
+  customClasses?: CustomClassLevel[];
   loading: boolean;
   allowedExamIds?: ExamType[];
   canDelete?: boolean;
@@ -108,6 +109,7 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
   courses,
   tests,
   staffMembers = [],
+  customClasses = [],
   loading,
   allowedExamIds,
   canDelete = true,
@@ -120,6 +122,25 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
   onToast,
   onConfirm,
 }) => {
+  const classOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const c of BATCH_CLASS_OPTIONS) {
+      if (!seen.has(c.toLowerCase())) {
+        seen.add(c.toLowerCase());
+        out.push(c);
+      }
+    }
+    for (const custom of customClasses) {
+      if (!custom.isActive) continue;
+      const name = (custom.name || '').trim();
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        out.push(name);
+      }
+    }
+    return out;
+  }, [customClasses]);
   const availableExams = useMemo(
     () => (allowedExamIds && allowedExamIds.length > 0
       ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
@@ -834,7 +855,7 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
                       onChange={e => setForm({ ...form, classLevel: e.target.value })}
                       className="w-full h-10 px-3 border border-slate-200 rounded-xl bg-white text-xs"
                     >
-                      {BATCH_CLASS_OPTIONS.map(cls => (
+                      {classOptions.map(cls => (
                         <option key={cls} value={cls}>{cls}</option>
                       ))}
                     </select>

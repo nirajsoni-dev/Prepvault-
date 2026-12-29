@@ -6,12 +6,17 @@ import {
   CourseSectionIconKey,
   CourseSectionItem,
   CourseSectionItemType,
+  DppSheetQuestion,
+  ExamType,
   ManagedCourse,
 } from '../../types';
 import {
+  adminBulkUploadDppSheetQuestions,
+  adminClearDppSheetQuestions,
   adminDeleteCourseSection,
   adminDeleteCourseSectionFolder,
   adminDeleteCourseSectionItem,
+  adminDeleteDppSheetQuestion,
   adminFetchCourseSectionFolders,
   adminFetchCourseSectionItems,
   adminFetchCourseSections,
@@ -21,6 +26,7 @@ import {
   adminToggleCourseSectionFolderFreePreview,
   adminToggleCourseSectionFreePreview,
   adminToggleCourseSectionItemFreePreview,
+  fetchDppSheetQuestions,
 } from '../../firebase/courseSectionService';
 import {
   COURSE_SECTION_ACCENTS,
@@ -30,6 +36,9 @@ import {
   getCourseSectionIcon,
   getCourseSectionTint,
 } from '../../utils/courseSections';
+import { parseBulkQuestionsInput } from '../../utils/bulkQuestionParser';
+import { buildQuestionCode } from '../../utils/identifiers';
+import { EXAMS_LIST } from '../../data/mockData';
 import {
   ChevronRight,
   Edit2,
@@ -39,9 +48,12 @@ import {
   Folder,
   FolderPlus,
   Link2,
+  ListChecks,
+  Loader2,
   Lock,
   Plus,
   Trash2,
+  Upload,
   Video,
   X,
 } from 'lucide-react';
@@ -131,6 +143,18 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
   const [savingItem, setSavingItem] = useState(false);
 
   const [busyPreviewId, setBusyPreviewId] = useState<string | null>(null);
+
+  // DPP Sheet Questions modal state
+  const [dppModalItem, setDppModalItem] = useState<CourseSectionItem | null>(null);
+  const [dppQuestions, setDppQuestions] = useState<DppSheetQuestion[]>([]);
+  const [loadingDppQs, setLoadingDppQs] = useState(false);
+  const [dppBulkMode, setDppBulkMode] = useState<'pipe' | 'json'>('pipe');
+  const [dppBulkText, setDppBulkText] = useState('');
+  const [dppExamId, setDppExamId] = useState<ExamType>(
+    (course.examIds && course.examIds[0]) || course.examId || 'jee-main'
+  );
+  const [dppSubject, setDppSubject] = useState('Physics');
+  const [uploadingDppQs, setUploadingDppQs] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!course.id) return;
@@ -480,9 +504,99 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
     });
   };
 
+  const openDppQuestionsModal = async (item: CourseSectionItem) => {
+    setDppModalItem(item);
+    setDppQuestions([]);
+    setDppBulkText('');
+    setDppExamId((course.examIds && course.examIds[0]) || course.examId || 'jee-main');
+    setLoadingDppQs(true);
+    try {
+      const qs = await fetchDppSheetQuestions(course.id, item.id);
+      setDppQuestions(qs);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load DPP questions.', 'error');
+    } finally {
+      setLoadingDppQs(false);
+    }
+  };
+
+  const dppParsedPreview = useMemo(
+    () => parseBulkQuestionsInput(dppBulkText, dppBulkMode),
+    [dppBulkText, dppBulkMode]
+  );
+
+  const dppStartOrder = useMemo(
+    () => dppQuestions.reduce((max, q) => Math.max(max, q.questionOrder || 0), 0) + 1,
+    [dppQuestions]
+  );
+
+  const handleBulkUploadDpp = async () => {
+    if (!dppModalItem) return;
+    if (dppParsedPreview.error) {
+      onToast(dppParsedPreview.error, 'error');
+      return;
+    }
+    if (dppParsedPreview.items.length === 0) {
+      onToast('Paste at least one valid question first.', 'error');
+      return;
+    }
+    setUploadingDppQs(true);
+    try {
+      const count = await adminBulkUploadDppSheetQuestions(
+        course.id,
+        dppModalItem.id,
+        {
+          examId: dppExamId,
+          subject: dppSubject.trim() || 'General',
+          classLevel: course.classLevel || 'All',
+          startOrder: dppStartOrder,
+        },
+        dppParsedPreview.items
+      );
+      setDppBulkText('');
+      onToast(`Uploaded ${count} questions to "${dppModalItem.title}"`);
+      const qs = await fetchDppSheetQuestions(course.id, dppModalItem.id);
+      setDppQuestions(qs);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to upload DPP questions.', 'error');
+    } finally {
+      setUploadingDppQs(false);
+    }
+  };
+
+  const handleDeleteDppQ = async (q: DppSheetQuestion) => {
+    if (!dppModalItem) return;
+    try {
+      await adminDeleteDppSheetQuestion(course.id, dppModalItem.id, q.id);
+      setDppQuestions(prev => prev.filter(row => row.id !== q.id));
+      onToast('Question removed');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to remove question.', 'error');
+    }
+  };
+
+  const handleClearDppQs = () => {
+    if (!dppModalItem || dppQuestions.length === 0) return;
+    onConfirm({
+      title: 'Clear all DPP questions',
+      message: `Remove all ${dppQuestions.length} questions from "${dppModalItem.title}"?`,
+      confirmLabel: 'Clear all',
+      onConfirm: async () => {
+        try {
+          await adminClearDppSheetQuestions(course.id, dppModalItem.id, dppQuestions);
+          setDppQuestions([]);
+          onToast('All DPP questions cleared');
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : 'Failed to clear questions.', 'error');
+        }
+      },
+    });
+  };
+
   const getItemIcon = (type: CourseSectionItemType) => {
     if (type === 'video') return Video;
     if (type === 'link') return Link2;
+    if (type === 'dpp') return ListChecks;
     return FileText;
   };
 
@@ -861,6 +975,17 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
+                          {item.itemType === 'dpp' && (
+                            <button
+                              type="button"
+                              onClick={() => openDppQuestionsModal(item)}
+                              className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer mr-1"
+                              title="Bulk upload or manage DPP Sheet questions"
+                            >
+                              <Upload className="w-3 h-3" />
+                              Bulk Qs
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={busyPreviewId === `it_${item.id}`}
@@ -1232,6 +1357,14 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                 />
               </div>
 
+              {itemForm.itemType === 'dpp' && (
+                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-900 leading-relaxed">
+                  <strong>Quiz Mode + Auto PDF Mode:</strong> After saving this DPP Sheet, click{' '}
+                  <strong>Bulk Qs</strong> on its row to paste questions (with options, answers, explanations &amp; video solution links).
+                  Students will automatically get both <strong>Quiz Mode</strong> and a 2-column watermarked <strong>PDF</strong>.
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
                   <label className="block font-semibold text-slate-700 mb-1">
@@ -1239,6 +1372,8 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                       ? 'Video Link (YouTube, Vimeo, Drive, MP4)'
                       : itemForm.itemType === 'note'
                       ? 'Attachment Link (optional HTTPS)'
+                      : itemForm.itemType === 'dpp'
+                      ? 'External PDF Link (optional — auto PDF is built from Qs)'
                       : 'PDF / Resource / External URL (HTTPS)'}
                   </label>
                   <input
@@ -1328,6 +1463,200 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Upload & Manage DPP Sheet Questions Modal */}
+      {dppModalItem && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl bg-white border border-slate-200 rounded-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 truncate">
+                  DPP Sheet Questions · {dppModalItem.title}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Bulk upload questions for both Quiz Mode &amp; Auto 2-Column Watermarked PDF with QR video solutions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDppModalItem(null)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-xs">
+              {/* Bulk upload panel */}
+              <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50/60">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Exam (for ID)</label>
+                    <select
+                      value={dppExamId}
+                      onChange={e => setDppExamId(e.target.value as ExamType)}
+                      className="w-full h-9 px-2.5 border border-slate-200 rounded-lg bg-white"
+                    >
+                      {EXAMS_LIST.map(ex => (
+                        <option key={ex.id} value={ex.id}>{ex.shortName}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Subject (for ID)</label>
+                    <input
+                      type="text"
+                      value={dppSubject}
+                      onChange={e => setDppSubject(e.target.value)}
+                      placeholder="e.g. Physics"
+                      className="w-full h-9 px-3 border border-slate-200 rounded-lg bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Next Auto ID</label>
+                    <div className="h-9 px-3 border border-indigo-200 bg-indigo-50 rounded-lg flex items-center font-mono font-bold text-indigo-800 truncate">
+                      {buildQuestionCode(dppExamId, dppSubject || 'General', course.classLevel || 'All', dppStartOrder)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDppBulkMode('pipe')}
+                      className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                        dppBulkMode === 'pipe'
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      Pipe Lines
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDppBulkMode('json')}
+                      className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                        dppBulkMode === 'json'
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      JSON Array
+                    </button>
+                  </div>
+                  {dppParsedPreview.items.length > 0 && (
+                    <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
+                      Ready: {dppParsedPreview.items.length} Qs
+                      {dppParsedPreview.items.some(i => i.videoSolutionUrl)
+                        ? ` · ${dppParsedPreview.items.filter(i => i.videoSolutionUrl).length} video links`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-slate-500 font-mono leading-relaxed">
+                  {dppBulkMode === 'pipe'
+                    ? 'question | optA | optB | optC | optD | correct(a/b/c/d) | explanation | videoUrl(optional)'
+                    : '[{"questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://..."}]'}
+                </p>
+
+                <textarea
+                  rows={5}
+                  value={dppBulkText}
+                  onChange={e => setDppBulkText(e.target.value)}
+                  placeholder={
+                    dppBulkMode === 'pipe'
+                      ? 'SI unit of force is?|Joule|Newton|Watt|Pascal|b|Force is measured in Newton (N).|https://youtu.be/example'
+                      : '[{"questionText":"SI unit of force is?","options":["Joule","Newton","Watt","Pascal"],"correctAnswerText":"b","explanation":"Force is measured in Newton."}]'
+                  }
+                  className="w-full p-3 border border-slate-200 rounded-lg bg-white font-mono text-[11px] focus:outline-none focus:border-emerald-500"
+                />
+
+                {dppParsedPreview.error && (
+                  <p className="text-[11px] font-semibold text-rose-600">{dppParsedPreview.error}</p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={uploadingDppQs || dppParsedPreview.items.length === 0}
+                    onClick={handleBulkUploadDpp}
+                    className="h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    {uploadingDppQs ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    {uploadingDppQs
+                      ? 'Uploading...'
+                      : `Upload ${dppParsedPreview.items.length || ''} Questions`.trim()}
+                  </button>
+                </div>
+              </div>
+
+              {/* Existing questions list */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Uploaded Questions ({dppQuestions.length})
+                  </h4>
+                  {dppQuestions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearDppQs}
+                      className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+
+                {loadingDppQs ? (
+                  <div className="p-6 text-center text-slate-500 inline-flex items-center gap-2 w-full justify-center">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Loading questions...
+                  </div>
+                ) : dppQuestions.length === 0 ? (
+                  <div className="p-6 text-center border border-dashed border-slate-200 rounded-xl text-slate-500">
+                    No questions uploaded in this DPP sheet yet.
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                    {dppQuestions.map((q, idx) => (
+                      <div key={q.id} className="p-3 flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="font-mono font-bold text-slate-500">Q{idx + 1}</span>
+                            <span className="font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                              {q.questionCode}
+                            </span>
+                            <span className="font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                              Ans: {q.correctAnswerText.toUpperCase()}
+                            </span>
+                            {q.videoSolutionUrl && (
+                              <span className="inline-flex items-center gap-0.5 text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded font-semibold">
+                                <Video className="w-2.5 h-2.5" />
+                                Video
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-800 line-clamp-2">{q.questionText}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDppQ(q)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md cursor-pointer shrink-0"
+                          title="Delete question"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -67,6 +67,7 @@ export const ADMIN_TAB_OPTIONS: { id: AdminTab; label: string; hint: string }[] 
   { id: 'banners', label: 'Home Banners', hint: 'Front slider banners (1-6) with links' },
   { id: 'blogs', label: 'Blog Posts', hint: 'Uniform informational blog articles' },
   { id: 'xp_levels', label: 'XP Hub Levels', hint: 'Exam ladders, leaderboards & leagues' },
+  { id: 'catalog', label: 'Classes & Exams', hint: 'Add custom classes & exam categories' },
   { id: 'access', label: 'Team, Roles & Logs', hint: 'Teachers, staff, custom roles & audit log' },
 ];
 
@@ -83,7 +84,7 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     allowedTabs: [
       'overview', 'live_classes', 'courses', 'course_content', 'tests',
       'pdf_import', 'questions', 'topics', 'pyqs', 'orders', 'students',
-      'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'access',
+      'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'catalog', 'access',
     ],
     canDeleteContent: true,
     canManageRoles: true,
@@ -112,7 +113,7 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     allowedTabs: [
       'overview', 'live_classes', 'courses', 'course_content', 'tests',
       'pdf_import', 'questions', 'topics', 'pyqs', 'orders', 'students',
-      'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'access',
+      'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'catalog', 'access',
     ],
     canDeleteContent: true,
     canManageRoles: false,
@@ -140,7 +141,7 @@ export const ROLE_DEFINITIONS: Record<Exclude<AdminRole, 'custom'>, RoleDefiniti
     supportsOptionalExamScope: false,
     allowedTabs: [
       'overview', 'live_classes', 'courses', 'course_content', 'tests',
-      'pdf_import', 'questions', 'topics', 'pyqs', 'schedules', 'announcements', 'banners', 'blogs', 'xp_levels',
+      'pdf_import', 'questions', 'topics', 'pyqs', 'schedules', 'announcements', 'banners', 'blogs', 'xp_levels', 'catalog',
     ],
     canDeleteContent: true,
     canManageRoles: false,

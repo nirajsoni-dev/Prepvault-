@@ -23,22 +23,32 @@ export const QuestionPdfModal: React.FC<QuestionPdfModalProps> = ({ payload, onC
       return;
     }
     let activeUrl: string | null = null;
+    let cancelled = false;
     setGenerating(true);
     setError(null);
 
-    const timer = window.setTimeout(() => {
+    const timer = window.setTimeout(async () => {
       try {
-        const result = generateQuestionPracticePdf(payload);
+        const result = await generateQuestionPracticePdf(payload);
+        if (cancelled) {
+          URL.revokeObjectURL(result.url);
+          return;
+        }
         activeUrl = result.url;
         setPdf(result);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to generate practice PDF.');
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Unable to generate practice PDF.');
+        }
       } finally {
-        setGenerating(false);
+        if (!cancelled) {
+          setGenerating(false);
+        }
       }
     }, 30);
 
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
       if (activeUrl) {
         URL.revokeObjectURL(activeUrl);

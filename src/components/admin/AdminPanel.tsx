@@ -6,6 +6,8 @@ import {
   Announcement,
   AuditLog,
   BlogPost,
+  CustomClassLevel,
+  CustomExamCategory,
   CustomRoleDefinition,
   EnrollmentOrder,
   HomeBanner,
@@ -52,6 +54,10 @@ import {
 } from '../../firebase/adminService';
 import { adminFetchAllBlogPosts, fetchPublishedBlogPosts } from '../../firebase/blogService';
 import { adminFetchAllHomeBanners } from '../../firebase/bannerService';
+import {
+  fetchCustomClassLevels,
+  fetchCustomExamCategories,
+} from '../../firebase/academicCatalogService';
 import { auth } from '../../firebase/config';
 import { AdminOverview } from './AdminOverview';
 import { LiveClassesManager } from './LiveClassesManager';
@@ -69,6 +75,7 @@ import { AnnouncementsManager } from './AnnouncementsManager';
 import { HomeBannersManager } from './HomeBannersManager';
 import { BlogsManager } from './BlogsManager';
 import { XpLevelsManager } from './XpLevelsManager';
+import { AcademicCatalogManager } from './AcademicCatalogManager';
 import { AccessAndLogsManager } from './AccessAndLogsManager';
 import {
   Archive,
@@ -80,6 +87,7 @@ import {
   FolderOpen,
   GraduationCap,
   Images,
+  Layers,
   LayoutDashboard,
   ListChecks,
   Megaphone,
@@ -117,6 +125,7 @@ const NAV_GROUPS: {
       { id: 'questions', label: 'Question Bank', icon: ListChecks },
       { id: 'topics', label: 'Practice Topics', icon: BookOpen },
       { id: 'pyqs', label: 'PYQ Bank', icon: Archive },
+      { id: 'catalog', label: 'Classes & Exams', icon: Layers },
     ],
   },
   {
@@ -207,6 +216,8 @@ export const AdminPanel: React.FC = () => {
   const [admins, setAdmins] = useState<AdminUser[]>([]);
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [customRoles, setCustomRoles] = useState<CustomRoleDefinition[]>([]);
+  const [customClasses, setCustomClasses] = useState<CustomClassLevel[]>([]);
+  const [customExamCategories, setCustomExamCategories] = useState<CustomExamCategory[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(false);
   const [seedingKey, setSeedingKey] = useState<string | null>(null);
@@ -269,7 +280,7 @@ export const AdminPanel: React.FC = () => {
       const canFetchBlogs = allowedTabs.includes('blogs');
       const canFetchXp = allowedTabs.includes('xp_levels');
 
-      const [uList, cList, tList, topList, sList, aList, admList, logList, oList, xpList, roleList, subjList, pyqList, staffList, blogList, bannerList] = await Promise.all([
+      const [uList, cList, tList, topList, sList, aList, admList, logList, oList, xpList, roleList, subjList, pyqList, staffList, blogList, bannerList, clsList, examCatList] = await Promise.all([
         canFetchUsers ? adminFetchUsers(100).catch(() => []) : Promise.resolve([]),
         canFetchCourses
           ? adminFetchAllCourses(100, scopeArg).catch(() => [])
@@ -294,6 +305,8 @@ export const AdminPanel: React.FC = () => {
             ? fetchPublishedBlogPosts(60).catch(() => [])
             : Promise.resolve([]),
         canFetchBanners ? adminFetchAllHomeBanners(40, scopeArg).catch(() => []) : Promise.resolve([]),
+        fetchCustomClassLevels().catch(() => []),
+        fetchCustomExamCategories().catch(() => []),
       ]);
       setUsers(uList);
       setCourses(cList);
@@ -311,6 +324,8 @@ export const AdminPanel: React.FC = () => {
       setStaffMembers(staffList);
       setBlogPosts(blogList);
       setHomeBanners(bannerList);
+      setCustomClasses(clsList);
+      setCustomExamCategories(examCatList);
       if (tList.length > 0 && !selectedQuestionTestId) {
         setSelectedQuestionTestId(tList[0].id);
       }
@@ -702,6 +717,7 @@ export const AdminPanel: React.FC = () => {
                 courses={courses}
                 tests={tests}
                 staffMembers={staffMembers}
+                customClasses={customClasses}
                 loading={loading}
                 allowedExamIds={allowedExamIds}
                 canDelete={roleDef.canDeleteContent}
@@ -807,9 +823,21 @@ export const AdminPanel: React.FC = () => {
               <PyqManager
                 pyqs={pyqs}
                 subjects={testSubjects}
+                customClasses={customClasses}
                 loading={loading}
                 allowedExamIds={allowedExamIds}
                 canDelete={roleDef.canDeleteContent}
+                isReadOnly={!roleDef.canEditContent}
+                onRefresh={loadAllData}
+                onToast={showToast}
+                onConfirm={setConfirmState}
+              />
+            )}
+
+            {activeTab === 'catalog' && (
+              <AcademicCatalogManager
+                customClasses={customClasses}
+                customExamCategories={customExamCategories}
                 isReadOnly={!roleDef.canEditContent}
                 onRefresh={loadAllData}
                 onToast={showToast}

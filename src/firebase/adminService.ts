@@ -1130,6 +1130,83 @@ export async function adminSaveCourseItem(
   }
 }
 
+export async function adminBulkUploadCourseQuestions(
+  courseId: string,
+  chapterId: string,
+  subject: string,
+  rows: Array<{
+    questionText: string;
+    questionType?: 'single' | 'numerical';
+    options?: { id: string; text: string }[];
+    correctAnswerText: string;
+    explanation?: string;
+    videoSolutionUrl?: string;
+    marks?: number;
+    negativeMarks?: number;
+  }>,
+  startOrderIndex = 1,
+  isFreePreview = false
+): Promise<number> {
+  const valid = rows.filter(
+    r => (r.questionText || '').trim().length >= 2 && (r.correctAnswerText || '').trim().length >= 1
+  );
+  if (valid.length === 0) throw new Error('No valid practice questions found to upload.');
+
+  const baseIdx = Math.max(1, Math.round(Number(startOrderIndex) || 1));
+  let count = 0;
+
+  for (let i = 0; i < valid.length; i += 250) {
+    const chunk = valid.slice(i, i + 250);
+    const batch = writeBatch(db);
+    chunk.forEach((row, offset) => {
+      const itemId = generateSafeId(`q${i + offset}`);
+      const cleanUrl = (row.videoSolutionUrl || '').trim().slice(0, 600);
+      const safeUrl = isSafeHttpUrl(cleanUrl) ? cleanUrl : '';
+      const qType = row.questionType === 'numerical' ? 'numerical' : 'single';
+      const cleanOpts =
+        qType === 'single'
+          ? (row.options || [])
+              .filter(o => o && o.text && o.text.trim())
+              .slice(0, 6)
+              .map((o, idx) => ({
+                id: String(o.id || String.fromCharCode(97 + idx)).trim().slice(0, 16),
+                text: String(o.text).trim().slice(0, 500),
+              }))
+          : [];
+      const orderIndex = Math.min(500, baseIdx + i + offset);
+      const payload: Record<string, unknown> = {
+        id: itemId,
+        courseId,
+        chapterId: chapterId.trim().slice(0, 128),
+        subject,
+        itemType: 'question',
+        title: row.questionText.trim().slice(0, 160),
+        orderIndex,
+        body: (row.explanation || '').trim().slice(0, 4000),
+        options: cleanOpts,
+        correctAnswerText: (row.correctAnswerText || 'a').trim().slice(0, 200),
+        marks: Math.max(0, Math.min(20, Number(row.marks ?? 4))),
+        negativeMarks: Math.max(0, Math.min(10, Number(row.negativeMarks ?? 1))),
+        isFreePreview: Boolean(isFreePreview),
+        isPublished: true,
+        updatedAt: serverTimestamp(),
+      };
+      if (safeUrl) payload.url = safeUrl;
+      batch.set(doc(db, 'courses', courseId, 'items', itemId), payload);
+      count += 1;
+    });
+    await batch.commit();
+  }
+
+  await writeAuditLog(
+    'bulk_upload_course_questions',
+    'course',
+    courseId,
+    `Bulk uploaded ${count} practice questions to chapter ${chapterId}`
+  );
+  return count;
+}
+
 export async function adminToggleItemFreePreview(
   courseId: string,
   itemId: string,

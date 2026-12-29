@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import QRCode from 'qrcode';
 import { PyqQuestion } from '../types';
 import { EXAMS_LIST } from '../data/mockData';
 import { getQuestionDisplayCode } from './identifiers';
@@ -21,74 +22,71 @@ export interface QuestionPdfOptions {
   questions: PyqQuestion[];
 }
 
-/** Draws a subtle diagonal PrepVault logo watermark PNG using offscreen HTML Canvas */
+/** Draws a subtle circular PrepVault logo watermark PNG matching clean exam sheet styling */
 function createPrepVaultWatermarkDataUrl(): string | null {
   try {
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
-    canvas.width = 720;
-    canvas.height = 720;
+    canvas.width = 760;
+    canvas.height = 760;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    // Outer circular ring (soft translucent grey-slate like classic DPP watermarks)
     ctx.save();
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate((-32 * Math.PI) / 180);
-
-    // Subtle geometric PrepVault shield/vault emblem
-    ctx.globalAlpha = 0.08;
-    ctx.strokeStyle = '#0F172A';
-    ctx.fillStyle = '#059669';
-    ctx.lineWidth = 10;
-
-    // Rounded square emblem centered above wordmark
-    const boxSize = 116;
-    const boxX = -boxSize / 2;
-    const boxY = -148;
-    const r = 24;
+    ctx.globalAlpha = 0.085;
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 22;
     ctx.beginPath();
-    ctx.moveTo(boxX + r, boxY);
-    ctx.lineTo(boxX + boxSize - r, boxY);
-    ctx.quadraticCurveTo(boxX + boxSize, boxY, boxX + boxSize, boxY + r);
-    ctx.lineTo(boxX + boxSize, boxY + boxSize - r);
-    ctx.quadraticCurveTo(boxX + boxSize, boxY + boxSize, boxX + boxSize - r, boxY + boxSize);
-    ctx.lineTo(boxX + r, boxY + boxSize);
-    ctx.quadraticCurveTo(boxX, boxY + boxSize, boxX, boxY + boxSize - r);
-    ctx.lineTo(boxX, boxY + r);
-    ctx.quadraticCurveTo(boxX, boxY, boxX + r, boxY);
-    ctx.closePath();
-    ctx.fill();
+    ctx.arc(cx, cy, 290, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Inner stylized "PV" vault chevron/mark
-    ctx.globalAlpha = 0.14;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 52px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('PV', 0, boxY + boxSize / 2 + 2);
+    // Inner subtle accent arc
+    ctx.globalAlpha = 0.07;
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 255, 0, Math.PI * 2);
+    ctx.stroke();
 
-    // Wordmark
+    // Large centered PV monogram
     ctx.globalAlpha = 0.085;
     ctx.fillStyle = '#0F172A';
-    ctx.font = '800 74px sans-serif';
-    ctx.fillText('PrepVault', 0, 26);
+    ctx.font = '800 220px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PV', cx, cy - 28);
 
-    ctx.globalAlpha = 0.065;
+    // Clean PrepVault wordmark below monogram
+    ctx.globalAlpha = 0.09;
     ctx.fillStyle = '#059669';
-    ctx.font = '700 22px sans-serif';
-    ctx.fillText('PRACTICE  •  LEARN  •  EXCEL', 0, 74);
-
-    // Thin repeating edge stamps for tamper resistance
-    ctx.globalAlpha = 0.04;
-    ctx.fillStyle = '#0F172A';
-    ctx.font = '700 24px sans-serif';
-    ctx.fillText('PREPVAULT', -210, -210);
-    ctx.fillText('PREPVAULT', 210, 210);
+    ctx.font = '800 66px sans-serif';
+    ctx.fillText('PrepVault', cx, cy + 128);
 
     ctx.restore();
     return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+/** Generates a real scannable QR code PNG data URL for any HTTP(S) video solution link */
+async function createVideoQrDataUrl(url: string): Promise<string | null> {
+  try {
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    return await QRCode.toDataURL(url, {
+      width: 160,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0F172A',
+        light: '#FFFFFF',
+      },
+    });
   } catch {
     return null;
   }
@@ -141,49 +139,44 @@ function makeSafeFileName(title: string): string {
 }
 
 /**
- * Generates a print-ready A4 Practice PDF directly from PYQ/DPP questions:
- * - Diagonal PrepVault logo watermark on EVERY page
- * - Unique Question ID (EXAM-SUBJ-CLASS-SRNO) on every question
- * - Answer Key grid + full Explanations + clickable Video Solution links at the end
+ * Generates an exact 2-column exam/DPP practice PDF directly from questions:
+ * - Page 1..N: Centered title banner + Subject + 2-column Questions with vertical divider & 2x2 options
+ * - Dedicated Answer Key page: 2-column Q# -> Answer list with vertical divider
+ * - Dedicated Hints & Solutions pages: 2-column Text Solution + scannable QR code Video Solution
+ * - Circular PrepVault logo watermark behind EVERY page
  */
-export function generateQuestionPracticePdf(opts: QuestionPdfOptions): GeneratedQuestionPdf {
+export async function generateQuestionPracticePdf(opts: QuestionPdfOptions): Promise<GeneratedQuestionPdf> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const marginX = 14;
-  const contentWidth = pageWidth - marginX * 2;
-  const bottomLimit = pageHeight - 16;
+  const pageWidth = doc.internal.pageSize.getWidth(); // 210mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 297mm
+  const marginX = 9;
+  const contentWidth = pageWidth - marginX * 2; // 192mm
+  const colGap = 8;
+  const colWidth = (contentWidth - colGap) / 2; // 92mm
+  const leftColX = marginX;
+  const rightColX = marginX + colWidth + colGap;
+  const dividerX = marginX + colWidth + colGap / 2; // 105mm (exact page center)
+  const footerLineY = pageHeight - 13;
+  const contentBottomY = pageHeight - 17;
 
   const watermarkDataUrl = createPrepVaultWatermarkDataUrl();
 
-  const stampWatermarkOnCurrentPage = () => {
-    if (!watermarkDataUrl) return;
-    const wmSize = 155;
-    const x = (pageWidth - wmSize) / 2;
-    const y = (pageHeight - wmSize) / 2;
-    doc.addImage(watermarkDataUrl, 'PNG', x, y, wmSize, wmSize, 'pv_wm', 'FAST');
-  };
+  // Precompute QR codes in parallel for all unique HTTPS video solution URLs (capped sensibly for speed)
+  const uniqueUrls = Array.from(
+    new Set(
+      opts.questions
+        .map(q => (q.videoSolutionUrl || '').trim())
+        .filter(u => /^https?:\/\//i.test(u))
+    )
+  ).slice(0, 80);
 
-  const addNewPage = () => {
-    doc.addPage();
-    stampWatermarkOnCurrentPage();
-  };
-
-  const ensureSpace = (neededMm: number, currentY: number): number => {
-    if (currentY + neededMm > bottomLimit) {
-      addNewPage();
-      return 18;
-    }
-    return currentY;
-  };
-
-  // Page 1 watermark
-  stampWatermarkOnCurrentPage();
-
-  const firstQ = opts.questions[0];
-  const examName =
-    opts.examShortName ||
-    (firstQ ? EXAMS_LIST.find(e => e.id === firstQ.examId)?.shortName || firstQ.examId.toUpperCase() : 'PREPVAULT');
+  const qrMap = new Map<string, string>();
+  await Promise.all(
+    uniqueUrls.map(async url => {
+      const dataUrl = await createVideoQrDataUrl(url);
+      if (dataUrl) qrMap.set(url, dataUrl);
+    })
+  );
 
   const inferredKind =
     opts.setKind ||
@@ -192,280 +185,458 @@ export function generateQuestionPracticePdf(opts: QuestionPdfOptions): Generated
       : opts.questions.every(q => q.setKind !== 'dpp')
       ? 'pyq'
       : 'mixed');
-  const kindLabel =
-    inferredKind === 'dpp' ? 'DPP PRACTICE SHEET' : inferredKind === 'pyq' ? 'PYQ PRACTICE SHEET' : 'PYQ & DPP SHEET';
 
-  // Header Banner
-  doc.setFillColor(15, 23, 42); // Slate 900
-  doc.roundedRect(marginX, 12, contentWidth, 24, 3, 3, 'F');
-  doc.setFillColor(5, 150, 105); // Emerald 600 accent strip
-  doc.rect(marginX, 12, 3, 24, 'F');
+  const firstQ = opts.questions[0];
+  const examName =
+    opts.examShortName ||
+    (firstQ ? EXAMS_LIST.find(e => e.id === firstQ.examId)?.shortName || firstQ.examId.toUpperCase() : 'PREPVAULT');
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('PrepVault', marginX + 7, 21);
+  const subjectLine = cleanPdfText(
+    opts.subject || (firstQ?.subject ? firstQ.subject : examName)
+  );
 
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(110, 231, 183);
-  doc.text(kindLabel, pageWidth - marginX - 4, 20, { align: 'right' });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(226, 232, 240);
-  doc.text(cleanPdfText(opts.title).slice(0, 72), marginX + 7, 28);
-
-  doc.setFontSize(7.5);
-  doc.setTextColor(203, 213, 225);
-  const dateStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  doc.text(`${opts.questions.length} Questions  |  ${dateStr}`, pageWidth - marginX - 4, 28, { align: 'right' });
-
-  // Meta bar
-  let y = 42;
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(marginX, y - 4, contentWidth, 9, 1.5, 1.5, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(51, 65, 85);
-  const metaParts = [
-    `Exam: ${examName}`,
-    opts.subject ? `Subject: ${opts.subject}` : '',
-    opts.chapter ? `Chapter: ${opts.chapter}` : '',
-    opts.year ? `Year: ${opts.year}` : '',
-  ].filter(Boolean);
-  doc.text(cleanPdfText(metaParts.join('   |   ')), marginX + 3, y + 1.5);
-
-  y += 10;
-
-  // Section 1 Heading
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('SECTION A: PRACTICE QUESTIONS', marginX, y);
-  doc.setDrawColor(5, 150, 105);
-  doc.setLineWidth(0.5);
-  doc.line(marginX, y + 1.6, marginX + 62, y + 1.6);
-  y += 7;
-
-  // Precompute display codes once so Questions and Answer Key stay 100% matched
   const indexedQuestions = opts.questions.map((q, idx) => ({
     q,
     num: idx + 1,
     code: getQuestionDisplayCode(q, idx + 1),
   }));
 
-  // Render every question
-  indexedQuestions.forEach(({ q, num, code }) => {
-    const cleanQ = cleanPdfText(q.questionText);
-    const qLines = doc.splitTextToSize(cleanQ, contentWidth - 4);
-    const optHeight =
-      q.questionType === 'single' && q.options && q.options.length > 0
-        ? q.options.reduce((sum, opt) => {
-            const lines = doc.splitTextToSize(cleanPdfText(`(${opt.id.toUpperCase()}) ${opt.text}`), contentWidth - 10);
-            return sum + lines.length * 4.4 + 1;
-          }, 0) + 2
-        : 9;
-    const blockEstimate = 10 + qLines.length * 4.7 + optHeight + 5;
-    y = ensureSpace(Math.min(blockEstimate, 70), y);
+  const drawCornerAndWatermark = () => {
+    // Small emerald square accent at top-right (matching reference sheet)
+    doc.setFillColor(16, 185, 129);
+    doc.rect(pageWidth - 11.5, 4.5, 4.2, 4.2, 'F');
 
-    // Top row: Q number + Unique ID badge + small meta
+    // Centered circular PrepVault watermark behind content
+    if (watermarkDataUrl) {
+      const wmSize = 132;
+      doc.addImage(
+        watermarkDataUrl,
+        'PNG',
+        (pageWidth - wmSize) / 2,
+        (pageHeight - wmSize) / 2,
+        wmSize,
+        wmSize,
+        'pv_wm',
+        'FAST'
+      );
+    }
+  };
+
+  const drawCenterDivider = (topY: number, bottomY: number) => {
+    if (bottomY <= topY + 2) return;
+    doc.setDrawColor(180, 170, 165);
+    doc.setLineWidth(0.35);
+    doc.line(dividerX, topY, dividerX, bottomY);
+  };
+
+  const drawSectionBanner = (heading: string, subtitle?: string, borderRgb: [number, number, number] = [5, 150, 105]): number => {
+    // Light grey bar with crisp colored bottom border
+    doc.setFillColor(220, 223, 227);
+    doc.rect(marginX, 11, contentWidth, subtitle ? 11.5 : 10, 'F');
+    doc.setDrawColor(borderRgb[0], borderRgb[1], borderRgb[2]);
+    doc.setLineWidth(0.65);
+    const barBottom = 11 + (subtitle ? 11.5 : 10);
+    doc.line(marginX, barBottom, pageWidth - marginX, barBottom);
+
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
+    doc.setFontSize(13.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(`Q${num}.`, marginX, y);
-
-    // Unique Question ID badge
-    const idLabel = code;
-    doc.setFont('courier', 'bold');
-    doc.setFontSize(7.5);
-    const badgeW = doc.getTextWidth(idLabel) + 4;
-    doc.setFillColor(241, 245, 249);
-    doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(marginX + 10, y - 3.3, badgeW, 4.6, 1, 1, 'FD');
-    doc.setTextColor(51, 65, 85);
-    doc.text(idLabel, marginX + 12, y);
-
-    const tagText = cleanPdfText(
-      [
-        q.setKind === 'dpp' ? 'DPP' : 'PYQ',
-        q.year,
-        q.shift || '',
-        q.difficulty,
-      ]
-        .filter(Boolean)
-        .join(' - ')
-    );
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.2);
-    doc.setTextColor(100, 116, 139);
-    doc.text(tagText, pageWidth - marginX, y, { align: 'right' });
-
-    y += 5.2;
-
-    // Question text
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.2);
-    doc.setTextColor(15, 23, 42);
-    qLines.forEach((line: string) => {
-      y = ensureSpace(5.5, y);
-      doc.text(line, marginX + 2, y);
-      y += 4.6;
+    doc.text(cleanPdfText(heading).slice(0, 68), pageWidth / 2, subtitle ? 17.5 : 17.8, {
+      align: 'center',
     });
 
-    y += 1.2;
-
-    // Options or Numerical blank
-    if (q.questionType === 'single' && q.options && q.options.length > 0) {
-      doc.setFontSize(8.8);
-      q.options.forEach(opt => {
-        const optText = cleanPdfText(`(${opt.id.toUpperCase()})  ${opt.text}`);
-        const optLines = doc.splitTextToSize(optText, contentWidth - 8);
-        y = ensureSpace(optLines.length * 4.4 + 1, y);
-        doc.setTextColor(51, 65, 85);
-        optLines.forEach((ol: string) => {
-          doc.text(ol, marginX + 5, y);
-          y += 4.3;
-        });
-        y += 0.6;
-      });
-    } else {
-      y = ensureSpace(7, y);
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(8.5);
-      doc.setTextColor(71, 85, 105);
-      doc.text('Numerical Answer: ______________________', marginX + 5, y + 1);
-      y += 6.5;
+    if (subtitle) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.6);
+      doc.setTextColor(30, 41, 59);
+      doc.text(cleanPdfText(subtitle), pageWidth / 2, 21.1, { align: 'center' });
     }
 
-    // Subtle divider between questions
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.25);
-    doc.line(marginX, y + 1.5, pageWidth - marginX, y + 1.5);
-    y += 6;
-  });
+    return barBottom + 4;
+  };
 
-  // Section 2: Answer Key, Explanations & Video Solutions (Always starts on a fresh page)
-  addNewPage();
-  y = 18;
+  // Helper to manage 2-column cursor cleanly with centered vertical divider tracking
+  let currentCol: 0 | 1 = 0;
+  let colTopY = 16;
+  let curY = 16;
+  let pageMaxY = 16;
 
-  doc.setFillColor(236, 253, 245); // Emerald 50
-  doc.setDrawColor(167, 243, 208);
-  doc.roundedRect(marginX, y - 5, contentWidth, 12, 2, 2, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(6, 95, 70);
-  doc.text('SECTION B: ANSWER KEY, EXPLANATIONS & VIDEO SOLUTIONS', marginX + 4, y + 2.5);
-  y += 12;
+  const finalizeColumnDivider = () => {
+    if (pageMaxY > colTopY) {
+      drawCenterDivider(colTopY, Math.min(pageMaxY + 1, contentBottomY));
+    }
+  };
 
-  // Compact Quick Answer Key Table (4 columns per row)
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  const cols = 4;
-  const colW = contentWidth / cols;
-  for (let i = 0; i < indexedQuestions.length; i += cols) {
-    y = ensureSpace(7, y);
-    const slice = indexedQuestions.slice(i, i + cols);
-    slice.forEach((item, cIdx) => {
-      const cx = marginX + cIdx * colW;
-      doc.setDrawColor(226, 232, 240);
-      doc.setFillColor(255, 255, 255);
-      doc.rect(cx, y - 3.5, colW, 6.5, 'FD');
-      doc.setTextColor(71, 85, 105);
-      doc.text(`Q${item.num}: `, cx + 2, y + 0.8);
-      doc.setTextColor(5, 150, 105);
-      const ansShort = cleanPdfText(item.q.correctAnswerText).toUpperCase().slice(0, 12);
-      doc.text(ansShort, cx + 12, y + 0.8);
-    });
-    y += 6.5;
-  }
+  const moveToNextColumnOrPage = (nextPageTopY = 15) => {
+    pageMaxY = Math.max(pageMaxY, curY);
+    if (currentCol === 0) {
+      currentCol = 1;
+      curY = colTopY;
+    } else {
+      finalizeColumnDivider();
+      doc.addPage();
+      drawCornerAndWatermark();
+      currentCol = 0;
+      colTopY = nextPageTopY;
+      curY = nextPageTopY;
+      pageMaxY = nextPageTopY;
+    }
+  };
 
-  y += 7;
+  const ensureColumnSpace = (neededMm: number) => {
+    if (curY + neededMm > contentBottomY) {
+      moveToNextColumnOrPage(15);
+    }
+  };
 
-  // Detailed Solutions
+  const activeColX = () => (currentCol === 0 ? leftColX : rightColX);
+
+  // =========================================================================
+  // PAGES 1..N: QUESTIONS (2-column layout matching reference PDF)
+  // =========================================================================
+  drawCornerAndWatermark();
+  let headerEndY = drawSectionBanner(opts.title);
+
+  // Centered Subject bar under main banner
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('DETAILED SOLUTIONS', marginX, y);
-  doc.setDrawColor(79, 70, 229);
-  doc.setLineWidth(0.45);
-  doc.line(marginX, y + 1.5, marginX + 40, y + 1.5);
-  y += 7;
+  doc.text(subjectLine, pageWidth / 2, headerEndY + 2, { align: 'center' });
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.35);
+  doc.line(marginX, headerEndY + 4.8, pageWidth - marginX, headerEndY + 4.8);
+
+  colTopY = headerEndY + 9;
+  curY = colTopY;
+  pageMaxY = colTopY;
+  currentCol = 0;
 
   indexedQuestions.forEach(({ q, num, code }) => {
-    const cleanExp = cleanPdfText(q.explanation || 'No text explanation provided for this question.');
-    const expLines = doc.splitTextToSize(cleanExp, contentWidth - 6);
-    const hasVideo = Boolean(q.videoSolutionUrl && q.videoSolutionUrl.trim());
-    const blockEst = 11 + expLines.length * 4.3 + (hasVideo ? 6 : 0) + 4;
-    y = ensureSpace(Math.min(blockEst, 65), y);
+    const labelW = num >= 100 ? 9.5 : num >= 10 ? 7.8 : 6.2;
+    const textW = colWidth - labelW - 1;
+    const qLines = doc.splitTextToSize(cleanPdfText(q.questionText), textW);
 
-    // Header line: Q# + Unique ID + Correct Answer
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(15, 23, 42);
-    doc.text(`Q${num}`, marginX, y);
+    const hasExamTag = Boolean(q.shift || (q.setKind !== 'dpp' && q.year));
+    const examTagText = hasExamTag
+      ? cleanPdfText(
+          q.setKind === 'dpp'
+            ? `[${q.shift || 'DPP'}]`
+            : `[${examName} ${q.year}${q.shift ? `, ${q.shift}` : ''}]`
+        )
+      : '';
 
-    doc.setFont('courier', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(71, 85, 105);
-    doc.text(`[${code}]`, marginX + 9, y);
+    const options = q.questionType === 'single' && q.options ? q.options : [];
+    const maxOptLen = options.reduce((m, o) => Math.max(m, cleanPdfText(o.text).length), 0);
+    const useTwoByTwo = options.length >= 2 && options.length <= 4 && maxOptLen <= 18;
 
-    const ansText = cleanPdfText(
-      `Correct Answer: ${q.questionType === 'single' ? q.correctAnswerText.toUpperCase() : q.correctAnswerText}`
-    );
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(5, 150, 105);
-    doc.text(ansText, pageWidth - marginX, y, { align: 'right' });
-    y += 5;
-
-    // Text explanation
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.6);
-    doc.setTextColor(30, 41, 59);
-    expLines.forEach((line: string) => {
-      y = ensureSpace(5, y);
-      doc.text(line, marginX + 3, y);
-      y += 4.3;
-    });
-
-    // Video solution link or Quiz Mode note
-    if (hasVideo && q.videoSolutionUrl) {
-      y = ensureSpace(6, y);
-      const rawUrl = q.videoSolutionUrl.trim();
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.2);
-      if (isUploadedVideoRef(rawUrl)) {
-        doc.setTextColor(67, 56, 202);
-        doc.text('Video Solution: Watch uploaded clip inside PrepVault Quiz Mode.', marginX + 3, y + 1);
-      } else if (/^https?:\/\//i.test(rawUrl)) {
-        doc.setTextColor(37, 99, 235);
-        const label = `Video Solution Link: ${rawUrl.slice(0, 68)}${rawUrl.length > 68 ? '...' : ''}`;
-        doc.textWithLink(label, marginX + 3, y + 1, { url: rawUrl });
+    let optionsEstH = 6;
+    if (options.length > 0) {
+      if (useTwoByTwo) {
+        const rows = Math.ceil(options.length / 2);
+        optionsEstH = rows * 4.7 + 1.5;
+      } else {
+        optionsEstH = options.reduce((s, o) => {
+          const lines = doc.splitTextToSize(cleanPdfText(`(${o.id.toUpperCase()}) ${o.text}`), textW);
+          return s + lines.length * 4.2 + 0.5;
+        }, 1.5);
       }
-      y += 5;
     }
 
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.25);
-    doc.line(marginX, y + 1.5, pageWidth - marginX, y + 1.5);
-    y += 6;
+    const totalEstH = 4 + qLines.length * 4.25 + (hasExamTag ? 4.4 : 0) + optionsEstH + 4.5;
+    ensureColumnSpace(Math.min(totalEstH, contentBottomY - colTopY - 2));
+
+    const cx = activeColX();
+    const tx = cx + labelW;
+
+    // Bold Question Number (Q1, Q2...)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Q${num}`, cx, curY);
+
+    // Question body text
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.6);
+    doc.setTextColor(15, 23, 42);
+    qLines.forEach((line: string, li: number) => {
+      if (li > 0 && curY + 4.5 > contentBottomY) {
+        moveToNextColumnOrPage(15);
+      }
+      doc.text(line, activeColX() + labelW, curY);
+      curY += 4.15;
+    });
+
+    // Subtle Unique Question ID + right-aligned [Exam Shift] tag
+    const metaRowNeeded = 4.2;
+    if (curY + metaRowNeeded > contentBottomY) {
+      moveToNextColumnOrPage(15);
+    }
+    const metaX = activeColX() + labelW;
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(6.1);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`[${code}]`, metaX, curY + 0.3);
+
+    if (examTagText) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.1);
+      doc.setTextColor(15, 23, 42);
+      doc.text(examTagText.slice(0, 34), activeColX() + colWidth - 0.5, curY + 0.3, {
+        align: 'right',
+      });
+    }
+    curY += 4.2;
+
+    // Options: 2x2 grid for short options, vertical list for longer options
+    if (options.length > 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.3);
+      doc.setTextColor(30, 41, 59);
+      if (useTwoByTwo) {
+        const halfW = textW / 2;
+        for (let i = 0; i < options.length; i += 2) {
+          if (curY + 4.6 > contentBottomY) {
+            moveToNextColumnOrPage(15);
+          }
+          const ox = activeColX() + labelW;
+          const o1 = options[i];
+          const o2 = options[i + 1];
+          doc.text(cleanPdfText(`(${o1.id.toUpperCase()}) ${o1.text}`).slice(0, 26), ox, curY);
+          if (o2) {
+            doc.text(cleanPdfText(`(${o2.id.toUpperCase()}) ${o2.text}`).slice(0, 26), ox + halfW, curY);
+          }
+          curY += 4.4;
+        }
+      } else {
+        options.forEach(opt => {
+          const oLines = doc.splitTextToSize(cleanPdfText(`(${opt.id.toUpperCase()}) ${opt.text}`), textW);
+          if (curY + oLines.length * 4.2 > contentBottomY) {
+            moveToNextColumnOrPage(15);
+          }
+          const ox = activeColX() + labelW;
+          oLines.forEach((ol: string) => {
+            doc.text(ol, ox, curY);
+            curY += 4.1;
+          });
+          curY += 0.4;
+        });
+      }
+    } else {
+      if (curY + 5 > contentBottomY) moveToNextColumnOrPage(15);
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      doc.text('Numerical Answer: ___________________', tx, curY + 0.5);
+      curY += 5;
+    }
+
+    curY += 4.2;
+    pageMaxY = Math.max(pageMaxY, curY);
   });
 
-  // Stamp footer + page numbers on every page
+  finalizeColumnDivider();
+
+  // =========================================================================
+  // DEDICATED ANSWER KEY PAGE (2-column list with vertical divider)
+  // =========================================================================
+  doc.addPage();
+  drawCornerAndWatermark();
+  const akStartY = drawSectionBanner('Answer Key', undefined, [37, 99, 235]);
+  colTopY = akStartY + 2;
+  const rowsPerCol = Math.max(1, Math.ceil(indexedQuestions.length / 2));
+  const rowStep = 6.2;
+  const maxAkRows = Math.floor((contentBottomY - colTopY) / rowStep);
+  let akPageOffset = 0;
+
+  while (akPageOffset < indexedQuestions.length) {
+    if (akPageOffset > 0) {
+      doc.addPage();
+      drawCornerAndWatermark();
+      drawSectionBanner('Answer Key (contd.)', undefined, [37, 99, 235]);
+    }
+    const perHalf = Math.min(rowsPerCol, maxAkRows);
+    const leftSlice = indexedQuestions.slice(akPageOffset, akPageOffset + perHalf);
+    const rightSlice = indexedQuestions.slice(akPageOffset + perHalf, akPageOffset + perHalf * 2);
+
+    const drawKeyCol = (slice: typeof indexedQuestions, baseX: number) => {
+      let ky = colTopY;
+      slice.forEach(item => {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.2);
+        doc.setTextColor(15, 23, 42);
+        doc.text(`Q${item.num}`, baseX, ky);
+
+        const ans = cleanPdfText(item.q.correctAnswerText).toUpperCase().slice(0, 18);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.2);
+        doc.setTextColor(15, 23, 42);
+        doc.text(ans, baseX + 16, ky);
+
+        doc.setFont('courier', 'normal');
+        doc.setFontSize(6.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(item.code, baseX + colWidth - 1, ky, { align: 'right' });
+        ky += rowStep;
+      });
+      return ky;
+    };
+
+    const endL = drawKeyCol(leftSlice, leftColX);
+    const endR = drawKeyCol(rightSlice, rightColX);
+    drawCenterDivider(colTopY - 3, Math.max(endL, endR));
+
+    akPageOffset += perHalf * 2;
+  }
+
+  // =========================================================================
+  // DEDICATED HINTS & SOLUTIONS PAGES (2-column + QR Video Solutions)
+  // =========================================================================
+  doc.addPage();
+  drawCornerAndWatermark();
+  const solBannerBottom = drawSectionBanner(
+    'Hints & Solutions',
+    'Note: scan the QR code or click the link to watch video solution',
+    [5, 150, 105]
+  );
+
+  colTopY = solBannerBottom + 2;
+  curY = colTopY;
+  pageMaxY = colTopY;
+  currentCol = 0;
+
+  indexedQuestions.forEach(({ q, num, code }) => {
+    const labelW = num >= 100 ? 9.5 : num >= 10 ? 7.8 : 6.2;
+    const textW = colWidth - labelW - 1;
+    const rawExp = (q.explanation || '').trim();
+    const expText = cleanPdfText(rawExp || 'Refer to the answer key and video solution below.');
+    const expLines = doc.splitTextToSize(expText, textW);
+
+    const rawVideo = (q.videoSolutionUrl || '').trim();
+    const hasUploadedVideo = Boolean(rawVideo && isUploadedVideoRef(rawVideo));
+    const hasHttpVideo = Boolean(rawVideo && /^https?:\/\//i.test(rawVideo));
+    const qrDataUrl = hasHttpVideo ? qrMap.get(rawVideo) : undefined;
+    const qrSize = 23;
+
+    const videoBlockH = qrDataUrl ? qrSize + 8 : hasHttpVideo || hasUploadedVideo ? 8 : 0;
+    const estH = 5 + expLines.length * 4.0 + videoBlockH + 5;
+    ensureColumnSpace(Math.min(estH, contentBottomY - colTopY - 2));
+
+    const sx = activeColX();
+    const tx = sx + labelW;
+
+    // Q# + Text Solution: heading + answer tag
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.6);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Q${num}`, sx, curY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.3);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Text Solution:', tx, curY);
+
+    const ansDisplay = cleanPdfText(q.correctAnswerText).toUpperCase().slice(0, 10);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.3);
+    doc.setTextColor(5, 150, 105);
+    doc.text(`Ans: ${ansDisplay}`, sx + colWidth - 0.5, curY, { align: 'right' });
+    curY += 3.3;
+
+    // Tiny monospace Question ID line
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(6);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`[${code}]`, tx, curY);
+    curY += 3.8;
+
+    // Explanation lines
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.1);
+    doc.setTextColor(30, 41, 59);
+    expLines.forEach((line: string) => {
+      if (curY + 4.3 > contentBottomY) {
+        moveToNextColumnOrPage(15);
+      }
+      doc.text(line, activeColX() + labelW, curY);
+      curY += 3.95;
+    });
+
+    // Video Solution QR Code & Clickable Link
+    if (hasHttpVideo || hasUploadedVideo) {
+      curY += 1.5;
+      if (curY + (qrDataUrl ? qrSize + 6 : 6) > contentBottomY) {
+        moveToNextColumnOrPage(15);
+      }
+      const vx = activeColX() + labelW;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.0);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Video Solution:', vx, curY);
+      curY += 2.2;
+
+      if (qrDataUrl) {
+        doc.addImage(qrDataUrl, 'PNG', vx, curY, qrSize, qrSize);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.6);
+        doc.setTextColor(37, 99, 235);
+        doc.textWithLink('Watch Video ->', vx + qrSize + 3, curY + 10, { url: rawVideo });
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Scan QR or click link', vx + qrSize + 3, curY + 14);
+        curY += qrSize + 2.5;
+      } else if (hasHttpVideo) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(37, 99, 235);
+        doc.textWithLink(rawVideo.slice(0, 48), vx, curY + 2.5, { url: rawVideo });
+        curY += 5.5;
+      } else if (hasUploadedVideo) {
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.2);
+        doc.setTextColor(67, 56, 202);
+        doc.text('Playable inside PrepVault Quiz Mode.', vx, curY + 2.5);
+        curY += 5;
+      }
+    }
+
+    curY += 4.2;
+    pageMaxY = Math.max(pageMaxY, curY);
+  });
+
+  finalizeColumnDivider();
+
+  // =========================================================================
+  // FOOTER ON EVERY PAGE (Clean PrepVault brand links & Page X of Y)
+  // =========================================================================
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p += 1) {
     doc.setPage(p);
     doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.25);
-    doc.line(marginX, pageHeight - 11, pageWidth - marginX, pageHeight - 11);
+    doc.line(marginX, footerLineY, pageWidth - marginX, footerLineY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(5, 150, 105);
+    doc.text('PrepVault', marginX + 2, pageHeight - 8);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.3);
+    doc.setFontSize(7.2);
+    doc.setTextColor(51, 65, 85);
+    doc.text(
+      `PrepVault App   |   ${inferredKind === 'dpp' ? 'DPP Sheet' : inferredKind === 'pyq' ? 'PYQ Archive' : 'Practice Sheet'}   |   Auto-Generated PDF`,
+      pageWidth / 2,
+      pageHeight - 8,
+      { align: 'center' }
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
     doc.setTextColor(100, 116, 139);
-    doc.text('PrepVault  -  Auto-Generated Practice Sheet with Answers & Solutions', marginX, pageHeight - 7);
-    doc.text(`Page ${p} of ${totalPages}`, pageWidth - marginX, pageHeight - 7, { align: 'right' });
+    doc.text(`Page ${p} of ${totalPages}`, pageWidth - marginX - 2, pageHeight - 8, {
+      align: 'right',
+    });
   }
 
   const blob = doc.output('blob');

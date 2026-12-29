@@ -461,7 +461,7 @@
         "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "sectionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "folderId": { "type": "string", "maxLength": 128 },
-        "itemType": { "type": "string", "enum": ["note", "video", "resource", "link"] },
+        "itemType": { "type": "string", "enum": ["note", "video", "resource", "link", "dpp"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "body": { "type": "string", "maxLength": 4000 },
         "url": { "type": "string", "maxLength": 600 },
@@ -472,6 +472,58 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "courseId", "sectionId", "itemType", "title", "orderIndex", "isPublished", "updatedAt"]
+    },
+    "DppSheetQuestion": {
+      "title": "DppSheetQuestion",
+      "description": "Individual bulk-uploaded question inside a Batch Custom Section DPP Sheet supporting Quiz Mode and watermarked Practice Mode PDF",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionCode": { "type": "string", "maxLength": 40 },
+        "questionOrder": { "type": "number" },
+        "questionText": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "questionType": { "type": "string", "enum": ["single", "numerical"] },
+        "options": { "type": "array" },
+        "correctAnswerText": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "videoSolutionUrl": { "type": "string", "maxLength": 500 },
+        "difficulty": { "type": "string", "enum": ["Easy", "Moderate", "Hard"] },
+        "shift": { "type": "string", "maxLength": 60 },
+        "year": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "itemId", "questionOrder", "questionText", "questionType", "correctAnswerText", "explanation", "difficulty", "updatedAt"]
+    },
+    "CustomClassLevel": {
+      "title": "CustomClassLevel",
+      "description": "Admin-added class level (e.g. Class 6, Class 9, Class 10, Class 11, Class 12)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "order": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "order", "isActive", "updatedAt"]
+    },
+    "CustomExamCategory": {
+      "title": "CustomExamCategory",
+      "description": "Admin-added exam category (e.g. JEE Main, NEET, Boards, Olympiad)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "shortName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "order": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "shortName", "code", "order", "isActive", "updatedAt"]
     },
     "LiveLectureMessage": {
       "title": "LiveLectureMessage",
@@ -882,6 +934,10 @@
       "schema": { "$ref": "#/entities/CourseSectionItem" },
       "description": "Content items inside custom course sections and folders with paid-course gating"
     },
+    "/courses/{courseId}/sectionItems/{itemId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/DppSheetQuestion" },
+      "description": "Bulk-uploaded DPP sheet questions inside a batch custom section item"
+    },
     "/courses/{courseId}/items/{itemId}/liveMessages/{messageId}": {
       "schema": { "$ref": "#/entities/LiveLectureMessage" },
       "description": "Real-time live class chat and doubts for a lecture item"
@@ -1009,6 +1065,14 @@
     "/uploadedVideos/{videoId}": {
       "schema": { "$ref": "#/entities/UploadedVideo" },
       "description": "Compact admin-uploaded video solution clips for PYQs"
+    },
+    "/academicClasses/{classId}": {
+      "schema": { "$ref": "#/entities/CustomClassLevel" },
+      "description": "Admin-managed dynamic class levels (6th, 7th, 9th, 10th, etc.)"
+    },
+    "/academicExamCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CustomExamCategory" },
+      "description": "Admin-managed dynamic exam categories (JEE, NEET, Boards, Olympiad, etc.)"
     }
   }
 }

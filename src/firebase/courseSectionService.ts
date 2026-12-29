@@ -10,6 +10,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './config';
 import {
@@ -19,8 +20,11 @@ import {
   CourseSectionIconKey,
   CourseSectionItem,
   CourseSectionItemType,
+  DppSheetQuestion,
+  ExamType,
 } from '../types';
 import { isSafeHttpUrl, sanitizeId, writeAuditLog } from './adminService';
+import { buildQuestionCode } from '../utils/identifiers';
 
 const VALID_ICON_KEYS: CourseSectionIconKey[] = [
   'folder',
@@ -44,7 +48,7 @@ const VALID_ACCENTS: CourseSectionAccent[] = [
   'slate',
 ];
 
-const VALID_ITEM_TYPES: CourseSectionItemType[] = ['note', 'video', 'resource', 'link'];
+const VALID_ITEM_TYPES: CourseSectionItemType[] = ['note', 'video', 'resource', 'link', 'dpp'];
 
 function toIso(val: unknown): string | null {
   if (!val) return null;
@@ -574,3 +578,180 @@ export async function adminDeleteCourseSectionItem(
     throw error;
   }
 }
+
+// ============================================================================
+// DPP SHEET QUESTIONS (inside custom course section item of type 'dpp')
+// ============================================================================
+
+function mapDppQuestionDoc(
+  docId: string,
+  courseId: string,
+  itemId: string,
+  data: Record<string, unknown>
+): DppSheetQuestion {
+  const qType: 'single' | 'numerical' = data.questionType === 'numerical' ? 'numerical' : 'single';
+  const diffRaw = String(data.difficulty || 'Moderate');
+  const difficulty: 'Easy' | 'Moderate' | 'Hard' =
+    diffRaw === 'Easy' || diffRaw === 'Hard' ? diffRaw : 'Moderate';
+  return {
+    id: String(data.id || docId),
+    courseId: String(data.courseId || courseId),
+    itemId: String(data.itemId || itemId),
+    questionCode: typeof data.questionCode === 'string' ? data.questionCode : undefined,
+    questionOrder: typeof data.questionOrder === 'number' ? data.questionOrder : 1,
+    questionText: String(data.questionText || ''),
+    questionType: qType,
+    options: Array.isArray(data.options)
+      ? (data.options as { id: string; text: string }[])
+      : [],
+    correctAnswerText: String(data.correctAnswerText || 'a'),
+    explanation: typeof data.explanation === 'string' ? data.explanation : '',
+    videoSolutionUrl: typeof data.videoSolutionUrl === 'string' ? data.videoSolutionUrl : '',
+    difficulty,
+    shift: typeof data.shift === 'string' ? data.shift : undefined,
+    year: typeof data.year === 'number' ? data.year : undefined,
+    updatedAt: toIso(data.updatedAt),
+  };
+}
+
+export async function fetchDppSheetQuestions(
+  courseId: string,
+  itemId: string,
+  max = 250
+): Promise<DppSheetQuestion[]> {
+  if (!courseId || !itemId) return [];
+  const path = `courses/${courseId}/sectionItems/${itemId}/questions`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(Math.min(max, 300))));
+    return snap.docs
+      .map(d => mapDppQuestionDoc(d.id, courseId, itemId, d.data() as Record<string, unknown>))
+      .sort((a, b) => a.questionOrder - b.questionOrder || a.id.localeCompare(b.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export interface DppBulkQuestionInput {
+  questionText: string;
+  questionType: 'single' | 'numerical';
+  options?: { id: string; text: string }[];
+  correctAnswerText: string;
+  explanation?: string;
+  videoSolutionUrl?: string;
+  difficulty?: 'Easy' | 'Moderate' | 'Hard';
+  shift?: string;
+  year?: number;
+}
+
+export async function adminBulkUploadDppSheetQuestions(
+  courseId: string,
+  itemId: string,
+  meta: { examId: ExamType; subject: string; classLevel?: string; startOrder?: number },
+  rows: DppBulkQuestionInput[]
+): Promise<number> {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const safeItemId = sanitizeId(itemId, 'sitem');
+  const valid = rows.filter(
+    r => (r.questionText || '').trim().length >= 2 && (r.correctAnswerText || '').trim().length >= 1
+  );
+  if (valid.length === 0) throw new Error('No valid questions found to upload.');
+
+  const baseOrder = Math.max(1, Math.round(Number(meta.startOrder) || 1));
+  let count = 0;
+
+  for (let i = 0; i < valid.length; i += 250) {
+    const chunk = valid.slice(i, i + 250);
+    const batch = writeBatch(db);
+    chunk.forEach((row, offset) => {
+      const orderNum = Math.min(99999, baseOrder + i + offset);
+      const qId = sanitizeId(`dq_${orderNum}_${Date.now().toString(36)}_${offset}`, 'dq');
+      const qType: 'single' | 'numerical' = row.questionType === 'numerical' ? 'numerical' : 'single';
+      const cleanOpts =
+        qType === 'single'
+          ? (row.options || [])
+              .filter(o => o && o.text && o.text.trim())
+              .slice(0, 6)
+              .map((o, idx) => ({
+                id: String(o.id || String.fromCharCode(97 + idx)).trim().slice(0, 16),
+                text: String(o.text).trim().slice(0, 500),
+              }))
+          : [];
+      const rawVideo = (row.videoSolutionUrl || '').trim().slice(0, 500);
+      const safeVideo =
+        /^video:\/\/[a-zA-Z0-9_-]{4,128}$/.test(rawVideo) || isSafeHttpUrl(rawVideo) ? rawVideo : '';
+      const qCode = buildQuestionCode(meta.examId, meta.subject, meta.classLevel || 'All', orderNum);
+      const docRef = doc(db, 'courses', safeCourseId, 'sectionItems', safeItemId, 'questions', qId);
+      const payload: Record<string, unknown> = {
+        id: qId,
+        courseId: safeCourseId,
+        itemId: safeItemId,
+        questionCode: qCode,
+        questionOrder: orderNum,
+        questionText: row.questionText.trim().slice(0, 2000),
+        questionType: qType,
+        options: cleanOpts,
+        correctAnswerText: row.correctAnswerText.trim().slice(0, 200),
+        explanation: (row.explanation || '').trim().slice(0, 2000),
+        videoSolutionUrl: safeVideo,
+        difficulty:
+          row.difficulty === 'Easy' || row.difficulty === 'Hard' ? row.difficulty : 'Moderate',
+        updatedAt: serverTimestamp(),
+      };
+      if (row.shift && row.shift.trim()) {
+        payload.shift = row.shift.trim().slice(0, 60);
+      }
+      if (typeof row.year === 'number' && row.year >= 1990 && row.year <= 2035) {
+        payload.year = Math.round(row.year);
+      }
+      batch.set(docRef, payload);
+      count += 1;
+    });
+    await batch.commit();
+  }
+
+  await writeAuditLog(
+    'bulk_upload_dpp_questions',
+    'course',
+    safeCourseId,
+    `Bulk uploaded ${count} questions to DPP sheet (${safeItemId})`
+  );
+  return count;
+}
+
+export async function adminDeleteDppSheetQuestion(
+  courseId: string,
+  itemId: string,
+  questionId: string
+): Promise<void> {
+  const path = `courses/${courseId}/sectionItems/${itemId}/questions/${questionId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export async function adminClearDppSheetQuestions(
+  courseId: string,
+  itemId: string,
+  questions: DppSheetQuestion[]
+): Promise<void> {
+  if (questions.length === 0) return;
+  for (let i = 0; i < questions.length; i += 250) {
+    const chunk = questions.slice(i, i + 250);
+    const batch = writeBatch(db);
+    chunk.forEach(q => {
+      batch.delete(doc(db, 'courses', courseId, 'sectionItems', itemId, 'questions', q.id));
+    });
+    await batch.commit();
+  }
+  await writeAuditLog(
+    'clear_dpp_questions',
+    'course',
+    courseId,
+    `Cleared ${questions.length} questions from DPP sheet (${itemId})`
+  );
+}
+

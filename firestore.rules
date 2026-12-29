@@ -912,7 +912,7 @@ service cloud.firestore {
              isValidId(data.courseId) && data.courseId == courseId &&
              isValidId(data.sectionId) &&
              (!('folderId' in data) || (data.folderId is string && (data.folderId == '' || isValidId(data.folderId)))) &&
-             data.itemType is string && data.itemType in ['note', 'video', 'resource', 'link'] &&
+             data.itemType is string && data.itemType in ['note', 'video', 'resource', 'link', 'dpp'] &&
              isValidStringBounds(data.title, 1, 160) &&
              (!('body' in data) || isValidStringBounds(data.body, 0, 4000)) &&
              (!('url' in data) || (data.url is string && data.url.size() <= 600 && (data.url == '' || data.url.matches('^https?://.+')))) &&
@@ -920,6 +920,56 @@ service cloud.firestore {
              data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
              (!('isFreePreview' in data) || data.isFreePreview is bool) &&
              data.isPublished is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidDppSheetQuestion(data, courseId, itemId, questionId) {
+      return data.keys().hasAll([
+               'id', 'courseId', 'itemId', 'questionOrder', 'questionText',
+               'questionType', 'correctAnswerText', 'explanation', 'difficulty', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'courseId', 'itemId', 'questionCode', 'questionOrder',
+               'questionText', 'questionType', 'options', 'correctAnswerText',
+               'explanation', 'videoSolutionUrl', 'difficulty', 'shift', 'year', 'updatedAt'
+             ]) &&
+             isValidId(data.id) && data.id == questionId &&
+             isValidId(data.courseId) && data.courseId == courseId &&
+             isValidId(data.itemId) && data.itemId == itemId &&
+             (!('questionCode' in data) || isValidStringBounds(data.questionCode, 0, 40)) &&
+             data.questionOrder is number && data.questionOrder >= 1 && data.questionOrder <= 99999 &&
+             isValidStringBounds(data.questionText, 2, 2000) &&
+             data.questionType is string && data.questionType in ['single', 'numerical'] &&
+             (!('options' in data) || isValidOptionsList(data.options)) &&
+             isValidStringBounds(data.correctAnswerText, 1, 200) &&
+             isValidStringBounds(data.explanation, 0, 2000) &&
+             (!('videoSolutionUrl' in data) || isValidVideoSolutionRef(data.videoSolutionUrl)) &&
+             isValidDifficulty(data.difficulty) &&
+             (!('shift' in data) || isValidStringBounds(data.shift, 0, 60)) &&
+             (!('year' in data) || (data.year is number && data.year >= 1990 && data.year <= 2035)) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCustomClassLevel(data, classId) {
+      return data.keys().hasAll(['id', 'name', 'code', 'order', 'isActive', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'name', 'code', 'order', 'isActive', 'updatedAt']) &&
+             isValidId(data.id) && data.id == classId &&
+             isValidStringBounds(data.name, 1, 40) &&
+             isValidStringBounds(data.code, 1, 8) &&
+             data.order is number && data.order >= 1 && data.order <= 500 &&
+             data.isActive is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCustomExamCategory(data, categoryId) {
+      return data.keys().hasAll(['id', 'name', 'shortName', 'code', 'order', 'isActive', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'name', 'shortName', 'code', 'order', 'isActive', 'updatedAt']) &&
+             isValidId(data.id) && data.id == categoryId &&
+             isValidStringBounds(data.name, 1, 60) &&
+             isValidStringBounds(data.shortName, 1, 24) &&
+             isValidStringBounds(data.code, 1, 8) &&
+             data.order is number && data.order >= 1 && data.order <= 500 &&
+             data.isActive is bool &&
              data.updatedAt is timestamp;
     }
 
@@ -1896,6 +1946,45 @@ service cloud.firestore {
                          ]);
         allow delete: if isValidId(courseId) && isValidId(itemId) &&
                          canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+
+        // Bulk-uploaded DPP Sheet Questions inside custom course sections (strictly gated like parent item)
+        match /questions/{questionId} {
+          allow get: if isValidId(courseId) && isValidId(itemId) && isValidId(questionId) && (
+            canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
+            (get(/databases/$(database)/documents/courses/$(courseId)/sectionItems/$(itemId)).data.isPublished == true && (
+              isFreeCourse(courseId) ||
+              hasActiveEnrollment(courseId) ||
+              get(/databases/$(database)/documents/courses/$(courseId)/sectionItems/$(itemId)).data.isFreePreview == true
+            ))
+          );
+          allow list: if isValidId(courseId) && isValidId(itemId) && (
+            canAccessExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) ||
+            (get(/databases/$(database)/documents/courses/$(courseId)/sectionItems/$(itemId)).data.isPublished == true && (
+              isFreeCourse(courseId) ||
+              hasActiveEnrollment(courseId) ||
+              get(/databases/$(database)/documents/courses/$(courseId)/sectionItems/$(itemId)).data.isFreePreview == true
+            ))
+          );
+          allow create: if isValidId(courseId) && isValidId(itemId) && isValidId(questionId) &&
+                           isValidDppSheetQuestion(incoming(), courseId, itemId, questionId) &&
+                           incoming().updatedAt == request.time &&
+                           exists(/databases/$(database)/documents/courses/$(courseId)/sectionItems/$(itemId)) &&
+                           canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+          allow update: if isValidId(courseId) && isValidId(itemId) && isValidId(questionId) &&
+                           isValidDppSheetQuestion(incoming(), courseId, itemId, questionId) &&
+                           canWriteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId) &&
+                           incoming().id == existing().id &&
+                           incoming().courseId == existing().courseId &&
+                           incoming().itemId == existing().itemId &&
+                           incoming().updatedAt == request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'questionCode', 'questionOrder', 'questionText', 'questionType',
+                             'options', 'correctAnswerText', 'explanation', 'videoSolutionUrl',
+                             'difficulty', 'shift', 'year', 'updatedAt'
+                           ]);
+          allow delete: if isValidId(courseId) && isValidId(itemId) && isValidId(questionId) &&
+                           canDeleteCourseExam(get(/databases/$(database)/documents/courses/$(courseId)).data.examId);
+        }
       }
 
       // Chapter Items: Lectures, Notes, Resource Files, Practice Questions
@@ -2338,6 +2427,45 @@ service cloud.firestore {
                          'updatedAt'
                        ]);
       allow delete: if configId == 'testTabs' && isSuperAdmin();
+    }
+
+    // =========================================================================
+    // 15B. ADMIN-MANAGED DYNAMIC CLASSES & EXAM CATEGORIES
+    // =========================================================================
+    match /academicClasses/{classId} {
+      allow get: if isValidId(classId);
+      allow list: if true;
+      allow create: if isValidId(classId) &&
+                       canManageTestSubjects() &&
+                       isValidCustomClassLevel(incoming(), classId) &&
+                       incoming().updatedAt == request.time;
+      allow update: if isValidId(classId) &&
+                       canManageTestSubjects() &&
+                       isValidCustomClassLevel(incoming(), classId) &&
+                       incoming().id == existing().id &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'code', 'order', 'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(classId) && canManageTestSubjects();
+    }
+
+    match /academicExamCategories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId) &&
+                       canManageTestSubjects() &&
+                       isValidCustomExamCategory(incoming(), categoryId) &&
+                       incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) &&
+                       canManageTestSubjects() &&
+                       isValidCustomExamCategory(incoming(), categoryId) &&
+                       incoming().id == existing().id &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'shortName', 'code', 'order', 'isActive', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(categoryId) && canManageTestSubjects();
     }
 
     // =========================================================================
