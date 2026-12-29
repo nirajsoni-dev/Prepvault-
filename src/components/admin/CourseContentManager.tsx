@@ -1435,8 +1435,7 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                 </div>
               )}
 
-              {activeItemTab !== 'question' &&
-                !(activeItemTab === 'lecture' && itemForm.isLive && itemForm.broadcastMode === 'native') && (
+              {!(activeItemTab === 'lecture' && itemForm.isLive && itemForm.broadcastMode === 'native') && (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     {activeItemTab === 'lecture'
@@ -1445,6 +1444,8 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                         : 'Video URL (YouTube, Vimeo, or direct MP4)'
                       : activeItemTab === 'note'
                       ? 'PDF / External Link (optional)'
+                      : activeItemTab === 'question'
+                      ? 'Video Solution URL (optional — YouTube, Vimeo, Drive, MP4)'
                       : 'Resource URL (Google Drive PDF, link, etc.)'}
                   </label>
                   <input
@@ -1452,7 +1453,11 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                     maxLength={600}
                     value={itemForm.url}
                     onChange={e => setItemForm({ ...itemForm, url: e.target.value })}
-                    placeholder="https://..."
+                    placeholder={
+                      activeItemTab === 'question'
+                        ? 'https://youtu.be/... (shown in Quiz Mode & Practice PDF)'
+                        : 'https://...'
+                    }
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-emerald-500"
                   />
                 </div>

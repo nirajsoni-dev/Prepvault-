@@ -215,8 +215,8 @@ interface AppContextType {
   practicePyqFilter: { mode?: 'topics' | 'pyq'; subject?: string; chapter?: string; year?: number } | null;
   setPracticePyqFilter: (filter: { mode?: 'topics' | 'pyq'; subject?: string; chapter?: string; year?: number } | null) => void;
   openPracticePyq: (filter?: { mode?: 'topics' | 'pyq'; subject?: string; chapter?: string; year?: number }) => void;
-  activePracticePyqs: { title: string; subject: string; chapter?: string; year?: number; questions: PyqQuestion[] } | null;
-  startPyqPracticeSession: (payload: { title: string; subject: string; chapter?: string; year?: number; questions: PyqQuestion[] }) => void;
+  activePracticePyqs: { title: string; subject: string; chapter?: string; year?: number; questions: PyqQuestion[]; returnScreen?: 'main' | 'course_detail' } | null;
+  startPyqPracticeSession: (payload: { title: string; subject: string; chapter?: string; year?: number; questions: PyqQuestion[]; returnScreen?: 'main' | 'course_detail' }) => void;
   clearActivePracticePyqs: () => void;
   courses: ManagedCourse[];
   enrollments: CourseEnrollment[];
@@ -437,6 +437,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     chapter?: string;
     year?: number;
     questions: PyqQuestion[];
+    returnScreen?: 'main' | 'course_detail';
   } | null>(null);
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [leaderboardTab] = useState<'overall' | 'test-wise'>('overall');
@@ -2026,6 +2027,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     chapter?: string;
     year?: number;
     questions: PyqQuestion[];
+    returnScreen?: 'main' | 'course_detail';
   }) => {
     setActivePracticeTopic(null);
     setActivePracticePyqs(payload);

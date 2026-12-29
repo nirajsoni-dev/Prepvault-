@@ -139,11 +139,16 @@ export const PracticeSessionScreen: React.FC = () => {
     } else {
       awardTimeBasedXp(PRACTICE_MAX_XP, elapsedSec, expectedSec, `Practice session · ${label}`);
     }
+    const returnToBatch = isPyqMode && activePracticePyqs?.returnScreen === 'course_detail';
     if (isPyqMode) {
       clearActivePracticePyqs();
     }
-    setCurrentScreen('main');
-    setActiveTab('practice');
+    if (returnToBatch) {
+      setCurrentScreen('course_detail');
+    } else {
+      setCurrentScreen('main');
+      setActiveTab('practice');
+    }
   };
 
   const handleNext = () => {
@@ -177,7 +182,11 @@ export const PracticeSessionScreen: React.FC = () => {
               isPyqMode ? 'text-indigo-700' : 'text-emerald-700'
             }`}
           >
-            {isPyqMode ? 'PYQ Practice Mode' : 'Practice Mode'}
+            {isPyqMode
+              ? activePracticePyqs?.questions.every(pq => pq.setKind === 'dpp')
+                ? 'DPP Quiz Mode'
+                : 'PYQ Quiz Mode'
+              : 'Quiz Mode'}
           </span>
           <h2 className="text-xs font-bold text-slate-900 line-clamp-1">{headerTitle}</h2>
         </div>
