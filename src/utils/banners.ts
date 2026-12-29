@@ -45,9 +45,23 @@ export const BANNER_PRESETS: BannerPreset[] = [
 ];
 
 export const PRESET_PREFIX = 'preset:';
+export const MEDIA_PREFIX = 'media://';
 
 export function isPresetBanner(bannerUrl?: string): boolean {
   return Boolean(bannerUrl && bannerUrl.startsWith(PRESET_PREFIX));
+}
+
+export function isUploadedMediaBanner(bannerUrl?: string): boolean {
+  if (!bannerUrl) return false;
+  const trimmed = bannerUrl.trim();
+  return /^media:\/\/[a-zA-Z0-9_-]{4,128}$/.test(trimmed);
+}
+
+export function extractUploadedMediaId(bannerUrl?: string): string | null {
+  if (!bannerUrl) return null;
+  const trimmed = bannerUrl.trim();
+  if (!isUploadedMediaBanner(trimmed)) return null;
+  return trimmed.slice(MEDIA_PREFIX.length);
 }
 
 export function getBannerPreset(bannerUrl?: string): BannerPreset {
@@ -62,6 +76,7 @@ export function isSafeImageBannerUrl(url?: string): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (!trimmed || trimmed.startsWith(PRESET_PREFIX)) return false;
+  if (isUploadedMediaBanner(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -77,5 +92,9 @@ export function sanitizeBannerValue(raw?: string): string {
     const id = trimmed.slice(PRESET_PREFIX.length);
     return BANNER_PRESETS.some(p => p.id === id) ? `${PRESET_PREFIX}${id}` : '';
   }
+  if (isUploadedMediaBanner(trimmed)) {
+    return trimmed;
+  }
   return isSafeImageBannerUrl(trimmed) ? trimmed : '';
 }
+

@@ -13,6 +13,7 @@ import {
   isSafeHttpUrl,
 } from '../../firebase/blogService';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { BannerPicker } from './BannerPicker';
 import { BlogArticleTemplate } from '../blog/BlogArticleTemplate';
 import {
@@ -449,14 +450,10 @@ export const BlogsManager: React.FC<BlogsManagerProps> = ({
                 >
                   <div className={`w-full sm:w-28 h-20 sm:h-[68px] rounded-xl overflow-hidden shrink-0 ${preset.gradientClass}`}>
                     {safeImg && (
-                      <img
+                      <BannerImage
                         src={post.coverBanner}
                         alt={post.title}
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
-                        onError={e => {
-                          (e.currentTarget as HTMLImageElement).style.display = 'none';
-                        }}
                       />
                     )}
                   </div>
@@ -696,6 +693,7 @@ export const BlogsManager: React.FC<BlogsManagerProps> = ({
 
                     <BannerPicker
                       label="Cover Banner (16:9 Uniform Header)"
+                      purpose="blog"
                       value={form.coverBanner}
                       onChange={next => setForm(prev => ({ ...prev, coverBanner: next }))}
                     />

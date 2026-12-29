@@ -9,6 +9,7 @@ import {
   formatBlogDate,
 } from '../../firebase/blogService';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { getRoleDefinition } from '../../utils/rbac';
 import { BlogArticleTemplate } from '../blog/BlogArticleTemplate';
 import { ArrowLeft, ArrowRight, BookOpen, PenSquare, Search, X } from 'lucide-react';
@@ -393,14 +394,10 @@ export const BlogScreen: React.FC = () => {
                     >
                       <div className={`lg:col-span-7 relative min-h-[220px] lg:min-h-[300px] overflow-hidden ${leadPreset.gradientClass}`}>
                         {leadImg ? (
-                          <img
+                          <BannerImage
                             src={leadPost.coverBanner}
                             alt={leadPost.title}
-                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                            onError={e => {
-                              (e.currentTarget as HTMLImageElement).style.display = 'none';
-                            }}
                           />
                         ) : (
                           <div className="absolute inset-0 flex flex-col justify-end p-8 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent">
@@ -468,14 +465,10 @@ export const BlogScreen: React.FC = () => {
                         >
                           <div className={`relative aspect-[16/10] w-full overflow-hidden ${preset.gradientClass}`}>
                             {safeImg ? (
-                              <img
+                              <BannerImage
                                 src={post.coverBanner}
                                 alt={post.title}
-                                referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                                onError={e => {
-                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                                }}
                               />
                             ) : (
                               <div className="absolute inset-0 flex items-end p-5 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent">

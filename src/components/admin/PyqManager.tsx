@@ -7,12 +7,20 @@ import {
   adminSavePyq,
 } from '../../firebase/adminService';
 import {
+  isUploadedVideoRef,
+  sanitizeVideoSolutionUrl,
+  uploadVideoSolutionFromFile,
+} from '../../firebase/videoSolutionService';
+import { VideoSolutionPlayer } from '../common/VideoSolutionPlayer';
+import {
   Archive,
   Edit2,
+  Loader2,
   Plus,
   Search,
   Trash2,
   Upload,
+  Video,
   X,
 } from 'lucide-react';
 
@@ -53,6 +61,7 @@ const EMPTY_FORM = {
   optD: '',
   correctAnswerText: 'a',
   explanation: '',
+  videoSolutionUrl: '',
   isActive: true,
 };
 
@@ -96,6 +105,10 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
   const [editing, setEditing] = useState<PyqQuestion | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [videoUploadInfo, setVideoUploadInfo] = useState<string | null>(null);
+  const [videoUploadError, setVideoUploadError] = useState<string | null>(null);
+  const videoFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [bulkMode, setBulkMode] = useState<'pipe' | 'json'>('pipe');
@@ -132,6 +145,8 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
 
   const openCreate = () => {
     setEditing(null);
+    setVideoUploadInfo(null);
+    setVideoUploadError(null);
     setForm({
       ...EMPTY_FORM,
       examId: availableExams[0]?.id || 'jee-main',
@@ -143,6 +158,8 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
   const openEdit = (item: PyqQuestion) => {
     const optMap = new Map((item.options || []).map(o => [o.id.toLowerCase(), o.text]));
     setEditing(item);
+    setVideoUploadInfo(null);
+    setVideoUploadError(null);
     setForm({
       examId: item.examId,
       subject: item.subject,
@@ -158,9 +175,33 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
       optD: optMap.get('d') || '',
       correctAnswerText: item.correctAnswerText,
       explanation: item.explanation || '',
+      videoSolutionUrl: item.videoSolutionUrl || '',
       isActive: item.isActive !== false,
     });
     setShowModal(true);
+  };
+
+  const handleVideoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setVideoUploadError(null);
+    setVideoUploadInfo(null);
+    setUploadingVideo(true);
+    try {
+      const res = await uploadVideoSolutionFromFile(file);
+      setForm(prev => ({ ...prev, videoSolutionUrl: res.uri }));
+      setVideoUploadInfo(
+        `Uploaded "${res.fileName}" (${Math.max(1, Math.round(res.sizeBytes / 1024))} KB)`
+      );
+      onToast('Video solution uploaded');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload video solution.';
+      setVideoUploadError(msg);
+      onToast(msg, 'error');
+    } finally {
+      setUploadingVideo(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -189,6 +230,12 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
         setSaving(false);
         return;
       }
+      const cleanVideo = form.videoSolutionUrl.trim();
+      if (cleanVideo && !sanitizeVideoSolutionUrl(cleanVideo)) {
+        onToast('Video solution link must be a valid HTTPS URL (YouTube, Vimeo, Drive, or MP4).', 'error');
+        setSaving(false);
+        return;
+      }
       await adminSavePyq(
         {
           examId: form.examId,
@@ -202,6 +249,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
           options,
           correctAnswerText: form.correctAnswerText.trim(),
           explanation: form.explanation.trim(),
+          videoSolutionUrl: sanitizeVideoSolutionUrl(cleanVideo),
           isActive: form.isActive,
         },
         editing?.id
@@ -265,6 +313,9 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               options,
               correctAnswerText: String(row.correctAnswerText || row.correctAnswer || row.answer || '').trim(),
               explanation: String(row.explanation || '').trim(),
+              videoSolutionUrl: sanitizeVideoSolutionUrl(
+                String(row.videoSolutionUrl || row.videoUrl || '').trim()
+              ),
               isActive: row.isActive !== false,
             };
           })
@@ -284,7 +335,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
       const maybeYear = parseInt(parts[0], 10);
       const hasYear = Number.isFinite(maybeYear) && maybeYear >= 1990 && maybeYear <= 2035;
       if (hasYear && parts.length >= 8) {
-        const [, shift, questionText, a, b, c, d, correct, explanation = ''] = parts;
+        const [, shift, questionText, a, b, c, d, correct, explanation = '', videoUrl = ''] = parts;
         const options = [
           { id: 'a', text: a },
           { id: 'b', text: b },
@@ -304,11 +355,12 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
             options,
             correctAnswerText: options.length >= 2 ? correct.toLowerCase() : correct,
             explanation,
+            videoSolutionUrl: sanitizeVideoSolutionUrl(videoUrl),
             isActive: true,
           });
         }
       } else if (parts.length >= 6) {
-        const [questionText, a, b, c, d, correct, explanation = ''] = parts;
+        const [questionText, a, b, c, d, correct, explanation = '', videoUrl = ''] = parts;
         const options = [
           { id: 'a', text: a },
           { id: 'b', text: b },
@@ -328,6 +380,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
             options,
             correctAnswerText: options.length >= 2 ? correct.toLowerCase() : correct,
             explanation,
+            videoSolutionUrl: sanitizeVideoSolutionUrl(videoUrl),
             isActive: true,
           });
         }
@@ -518,9 +571,14 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-5 max-w-md">
                         <div className="text-xs font-medium text-slate-900 line-clamp-2">{item.questionText}</div>
-                        <div className="text-[10px] text-slate-500 mt-0.5 font-mono">
-                          Ans: {item.correctAnswerText} · {item.difficulty}
-                          {!item.isActive ? ' · Hidden' : ''}
+                        <div className="text-[10px] text-slate-500 mt-0.5 font-mono flex flex-wrap items-center gap-x-1.5">
+                          <span>Ans: {item.correctAnswerText} · {item.difficulty}</span>
+                          {item.videoSolutionUrl && (
+                            <span className="text-indigo-700 font-semibold font-sans inline-flex items-center gap-0.5">
+                              · <Video className="w-2.5 h-2.5" /> Video Solution
+                            </span>
+                          )}
+                          {!item.isActive ? <span>· Hidden</span> : null}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-xs">
@@ -764,15 +822,108 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Solution / Explanation</label>
+                <label className="block font-semibold text-slate-700 mb-1">Text Solution / Explanation</label>
                 <textarea
                   rows={2}
                   maxLength={2000}
                   value={form.explanation}
                   onChange={e => setForm({ ...form, explanation: e.target.value })}
-                  placeholder="Step-by-step explanation shown after answering..."
+                  placeholder="Step-by-step text explanation shown after answering..."
                   className="w-full p-3 border border-slate-200 rounded-lg"
                 />
+              </div>
+
+              {/* Video Solution: Link OR Compact Clip Upload */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                    <Video className="w-3.5 h-3.5 text-indigo-600" />
+                    Video Solution (Optional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={videoFileInputRef}
+                      type="file"
+                      accept="video/mp4,video/webm,video/ogg"
+                      onChange={handleVideoFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingVideo}
+                      onClick={() => videoFileInputRef.current?.click()}
+                      className="h-7 px-2.5 rounded-lg bg-slate-900 hover:bg-indigo-600 disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {uploadingVideo ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Uploading...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="w-3 h-3" />
+                          <span>Upload Video</span>
+                        </>
+                      )}
+                    </button>
+                    {form.videoSolutionUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVideoUploadInfo(null);
+                          setVideoUploadError(null);
+                          setForm(prev => ({ ...prev, videoSolutionUrl: '' }));
+                        }}
+                        className="text-[11px] font-medium text-slate-500 hover:text-rose-600 inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={isUploadedVideoRef(form.videoSolutionUrl) ? '' : form.videoSolutionUrl}
+                  onChange={e => {
+                    setVideoUploadInfo(null);
+                    setVideoUploadError(null);
+                    setForm(prev => ({ ...prev, videoSolutionUrl: e.target.value }));
+                  }}
+                  placeholder={
+                    isUploadedVideoRef(form.videoSolutionUrl)
+                      ? 'Using uploaded video clip (or paste YouTube/Drive link to replace)'
+                      : 'Paste YouTube, Vimeo, Google Drive, or MP4 video link...'
+                  }
+                  className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-indigo-500"
+                />
+
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Direct video upload supports short MP4/WebM/OGG clips up to <strong>650 KB</strong>. For longer video solutions, upload to YouTube (Unlisted) or Google Drive and paste the link above.
+                </p>
+
+                {videoUploadError && (
+                  <p className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    {videoUploadError}
+                  </p>
+                )}
+                {videoUploadInfo && !videoUploadError && (
+                  <p className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                    {videoUploadInfo}
+                  </p>
+                )}
+
+                {form.videoSolutionUrl && (
+                  <div className="pt-1">
+                    <VideoSolutionPlayer
+                      src={form.videoSolutionUrl}
+                      title="PYQ Video Solution Preview"
+                      compact
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">
@@ -887,10 +1038,15 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                 </button>
               </div>
 
-              <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5 font-mono">
-                {bulkMode === 'pipe'
-                  ? 'year|shift|question|optionA|optionB|optionC|optionD|correct(a-d)|explanation'
-                  : '[{"year":2024,"shift":"Shift 1","chapter":"Optics","questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"..."}]'}
+              <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5 font-mono space-y-1 break-all">
+                {bulkMode === 'pipe' ? (
+                  <>
+                    <div>With year: year|shift|question|A|B|C|D|correct|explanation|videoUrl</div>
+                    <div className="text-slate-500">Without year: question|A|B|C|D|correct|explanation|videoUrl</div>
+                  </>
+                ) : (
+                  <div>{'[{"year":2024,"shift":"Shift 1","chapter":"Optics","questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://youtu.be/..."}]'}</div>
+                )}
               </div>
 
               <textarea
@@ -899,7 +1055,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                 onChange={e => setBulkText(e.target.value)}
                 placeholder={
                   bulkMode === 'pipe'
-                    ? '2024|Jan 27 Shift 1|SI unit of electric flux is?|V·m|N·m|V/m|C/m|a|Electric flux = E·A = (V/m)·m² = V·m'
+                    ? '2024|Jan 27 Shift 1|SI unit of electric flux is?|V·m|N·m|V/m|C/m|a|Electric flux = E·A = V·m|https://youtu.be/VIDEO_ID'
                     : 'Paste JSON array here...'
                 }
                 className="w-full p-3 border border-slate-200 rounded-lg font-mono text-[11px]"
@@ -909,7 +1065,11 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                 <span className={parsedBulkPreview.error ? 'text-rose-600 font-medium' : 'text-emerald-700 font-semibold'}>
                   {parsedBulkPreview.error
                     ? `Parse error: ${parsedBulkPreview.error}`
-                    : `${parsedBulkPreview.items.length} valid PYQ question${parsedBulkPreview.items.length === 1 ? '' : 's'} ready to upload`}
+                    : (() => {
+                        const withVideo = parsedBulkPreview.items.filter(it => Boolean(it.videoSolutionUrl)).length;
+                        const base = `${parsedBulkPreview.items.length} valid PYQ question${parsedBulkPreview.items.length === 1 ? '' : 's'} ready to upload`;
+                        return withVideo > 0 ? `${base} · ${withVideo} with video solution` : base;
+                      })()}
                 </span>
               </div>
 

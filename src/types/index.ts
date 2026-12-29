@@ -739,6 +739,7 @@ export interface PyqQuestion {
   options?: { id: string; text: string }[];
   correctAnswerText: string;
   explanation: string;
+  videoSolutionUrl?: string;
   difficulty: 'Easy' | 'Moderate' | 'Hard';
   isActive: boolean;
   createdBy: string;

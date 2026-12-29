@@ -266,6 +266,18 @@ service cloud.firestore {
              ));
     }
 
+    function canUploadMedia() {
+      return isGlobalAdmin() ||
+             (hasActiveAdminDoc() && (
+               adminDoc().role in ['exam_admin', 'exam_editor', 'test_manager', 'editor', 'community_manager'] ||
+               (hasCustomRole() && customRoleDoc().isReadOnly == false && (
+                 (('canEditContent' in customRoleDoc()) && customRoleDoc().canEditContent == true) ||
+                 (('canManageBlogs' in customRoleDoc()) && customRoleDoc().canManageBlogs == true) ||
+                 (('canManageBanners' in customRoleDoc()) && customRoleDoc().canManageBanners == true)
+               ))
+             ));
+    }
+
     function canManageXpLevels() {
       return isGlobalAdmin() ||
              isRoleIn(['community_manager']) ||
@@ -1109,6 +1121,27 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidUploadedMedia(data, mediaId) {
+      return data.keys().hasAll([
+               'id', 'dataUrl', 'mimeType', 'width', 'height', 'sizeBytes', 'purpose', 'createdBy', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'dataUrl', 'mimeType', 'width', 'height', 'sizeBytes', 'purpose', 'createdBy', 'createdAt'
+             ]) &&
+             isValidId(data.id) && data.id == mediaId &&
+             data.mimeType is string && data.mimeType in ['image/jpeg', 'image/webp', 'image/png'] &&
+             data.dataUrl is string &&
+             data.dataUrl.size() >= 32 &&
+             data.dataUrl.size() <= 600000 &&
+             data.dataUrl.matches('^data:image/(jpeg|webp|png);base64,.+') &&
+             data.width is number && data.width >= 1 && data.width <= 2400 &&
+             data.height is number && data.height >= 1 && data.height <= 2400 &&
+             data.sizeBytes is number && data.sizeBytes >= 100 && data.sizeBytes <= 450000 &&
+             data.purpose is string && data.purpose in ['course', 'slider', 'blog', 'test', 'general'] &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp;
+    }
+
     function isValidBlogUrl(url) {
       return url is string &&
              url.size() <= 500 &&
@@ -1168,6 +1201,33 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidVideoSolutionRef(raw) {
+      return raw is string &&
+             raw.size() <= 500 &&
+             (raw.size() == 0 ||
+              raw.matches('^https?://.+') ||
+              raw.matches('^video://[a-zA-Z0-9_\\-]{4,128}$'));
+    }
+
+    function isValidUploadedVideo(data, videoId) {
+      return data.keys().hasAll([
+               'id', 'dataUrl', 'mimeType', 'sizeBytes', 'fileName', 'createdBy', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'dataUrl', 'mimeType', 'sizeBytes', 'fileName', 'createdBy', 'createdAt'
+             ]) &&
+             isValidId(data.id) && data.id == videoId &&
+             data.mimeType is string && data.mimeType in ['video/mp4', 'video/webm', 'video/ogg'] &&
+             data.dataUrl is string &&
+             data.dataUrl.size() >= 32 &&
+             data.dataUrl.size() <= 900000 &&
+             data.dataUrl.matches('^data:video/(mp4|webm|ogg);base64,.+') &&
+             data.sizeBytes is number && data.sizeBytes >= 100 && data.sizeBytes <= 670000 &&
+             isValidStringBounds(data.fileName, 0, 140) &&
+             isValidStringBounds(data.createdBy, 1, 128) &&
+             data.createdAt is timestamp;
+    }
+
     function isValidPyqQuestion(data, pyqId) {
       return data.keys().hasAll([
                'id', 'examId', 'subject', 'chapter', 'year', 'questionText',
@@ -1177,7 +1237,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'id', 'examId', 'subject', 'chapter', 'year', 'shift',
                'questionText', 'questionType', 'options', 'correctAnswerText',
-               'explanation', 'difficulty', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+               'explanation', 'videoSolutionUrl', 'difficulty', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == pyqId &&
              isValidExamId(data.examId) &&
@@ -1190,6 +1250,7 @@ service cloud.firestore {
              (!('options' in data) || isValidOptionsList(data.options)) &&
              isValidStringBounds(data.correctAnswerText, 1, 200) &&
              isValidStringBounds(data.explanation, 0, 2000) &&
+             (!('videoSolutionUrl' in data) || isValidVideoSolutionRef(data.videoSolutionUrl)) &&
              isValidDifficulty(data.difficulty) &&
              data.isActive is bool &&
              isValidStringBounds(data.createdBy, 1, 128) &&
@@ -2072,7 +2133,7 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'examId', 'subject', 'chapter', 'year', 'shift',
                          'questionText', 'questionType', 'options', 'correctAnswerText',
-                         'explanation', 'difficulty', 'isActive', 'updatedAt'
+                         'explanation', 'videoSolutionUrl', 'difficulty', 'isActive', 'updatedAt'
                        ]);
       allow delete: if isValidId(pyqId) && canDeleteTestExam(existing().examId);
     }
@@ -2195,6 +2256,42 @@ service cloud.firestore {
                          'targetExam', 'orderIndex', 'isActive', 'updatedAt'
                        ]);
       allow delete: if isValidId(bannerId) && canManageBannerTarget(existing().targetExam);
+    }
+
+    // =========================================================================
+    // 19. UPLOADED MEDIA (Admin gallery-uploaded compressed banner images)
+    // =========================================================================
+    match /uploadedMedia/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if isGlobalAdmin();
+      allow create: if isValidId(mediaId) &&
+                       canUploadMedia() &&
+                       isValidUploadedMedia(incoming(), mediaId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(mediaId) && (
+        isGlobalAdmin() ||
+        (canUploadMedia() && existing().createdBy == request.auth.uid)
+      );
+    }
+
+    // =========================================================================
+    // 20. UPLOADED VIDEOS (Compact admin-uploaded PYQ video solutions <= 650 KB)
+    // =========================================================================
+    match /uploadedVideos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if isGlobalAdmin();
+      allow create: if isValidId(videoId) &&
+                       canUploadMedia() &&
+                       isValidUploadedVideo(incoming(), videoId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(videoId) && (
+        isGlobalAdmin() ||
+        (canUploadMedia() && existing().createdBy == request.auth.uid)
+      );
     }
   }
 }

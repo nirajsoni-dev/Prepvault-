@@ -6,6 +6,7 @@ import { BatchNotice, SubjectType, Test } from '../../types';
 import { fetchBatchNotices } from '../../firebase/adminService';
 import { formatBlogDate } from '../../firebase/blogService';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import {
   Archive,
   ChevronRight,
@@ -603,14 +604,10 @@ export const HomeScreen: React.FC = () => {
                 >
                   <div className={`relative aspect-[16/9] w-full overflow-hidden ${preset.gradientClass}`}>
                     {safeImg && (
-                      <img
+                      <BannerImage
                         src={post.coverBanner}
                         alt={post.title}
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
-                        onError={e => {
-                          (e.currentTarget as HTMLImageElement).style.display = 'none';
-                        }}
                       />
                     )}
                   </div>
@@ -669,13 +666,10 @@ export const TestCard: React.FC<{ test: Test; onStart: () => void }> = ({ test, 
       {test.bannerUrl && (
         <div className={`relative h-20 w-full overflow-hidden ${getBannerPreset(test.bannerUrl).gradientClass}`}>
           {isSafeImageBannerUrl(test.bannerUrl) && (
-            <img
+            <BannerImage
               src={test.bannerUrl}
               alt={test.title}
               className="w-full h-full object-cover"
-              onError={e => {
-                (e.currentTarget as HTMLImageElement).style.display = 'none';
-              }}
             />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent pointer-events-none" />

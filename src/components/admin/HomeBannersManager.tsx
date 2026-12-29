@@ -14,6 +14,7 @@ import {
   MAX_ACTIVE_HOME_BANNERS,
 } from '../../firebase/bannerService';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { BannerPicker } from './BannerPicker';
 import {
   ArrowDown,
@@ -418,14 +419,10 @@ export const HomeBannersManager: React.FC<HomeBannersManagerProps> = ({
                   className={`relative w-full md:w-56 aspect-[16/7] rounded-xl overflow-hidden shrink-0 border border-slate-200 ${preset.gradientClass}`}
                 >
                   {hasImg && (
-                    <img
+                    <BannerImage
                       src={banner.bannerMedia}
                       alt={banner.title}
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
-                      onError={e => {
-                        (e.currentTarget as HTMLImageElement).style.display = 'none';
-                      }}
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-950/45 to-transparent pointer-events-none" />
@@ -578,12 +575,11 @@ export const HomeBannersManager: React.FC<HomeBannersManagerProps> = ({
                   className={`relative w-full aspect-[21/7] min-h-[140px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 ${previewPreset.gradientClass}`}
                 >
                   {previewHasSafeImg && (
-                    <img
+                    <BannerImage
                       src={form.bannerMedia}
                       alt="Banner preview"
-                      referrerPolicy="no-referrer"
                       className="absolute inset-0 w-full h-full object-cover"
-                      onError={() => setPreviewImgBroken(true)}
+                      onBroken={() => setPreviewImgBroken(true)}
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-r from-slate-950/88 via-slate-950/58 to-slate-950/20 pointer-events-none" />
@@ -785,7 +781,8 @@ export const HomeBannersManager: React.FC<HomeBannersManagerProps> = ({
 
               {/* Banner Background Image / Gradient Preset */}
               <BannerPicker
-                label="Banner Background (HTTPS Image URL or Preset Theme)"
+                label="Banner Background"
+                purpose="slider"
                 value={form.bannerMedia}
                 onChange={next => {
                   setPreviewImgBroken(false);

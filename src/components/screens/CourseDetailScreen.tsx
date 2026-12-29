@@ -14,6 +14,7 @@ import {
   getCourseSubjects,
 } from '../../utils/courseMeta';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { getBatchDisplayCode } from '../../utils/identifiers';
 import { getRoleDefinition } from '../../utils/rbac';
 import { formatScheduledDate, getSafeVideoEmbed } from '../../utils/lectureVideo';
@@ -490,13 +491,10 @@ export const CourseDetailScreen: React.FC = () => {
               {course.bannerUrl && (
                 <div className={`relative h-32 sm:h-40 w-full overflow-hidden ${getBannerPreset(course.bannerUrl).gradientClass}`}>
                   {isSafeImageBannerUrl(course.bannerUrl) && (
-                    <img
+                    <BannerImage
                       src={course.bannerUrl}
                       alt={course.title}
                       className="absolute inset-0 w-full h-full object-cover"
-                      onError={e => {
-                        (e.currentTarget as HTMLImageElement).style.display = 'none';
-                      }}
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/25 to-transparent pointer-events-none" />

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HomeBanner } from '../../types';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface HomeBannerSliderProps {
@@ -139,12 +140,11 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
               <>
                 {/* Background image or curated gradient preset */}
                 {hasSafeImg && (
-                  <img
+                  <BannerImage
                     src={banner.bannerMedia}
                     alt={banner.title}
-                    referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-cover"
-                    onError={() =>
+                    onBroken={() =>
                       setBrokenImages(prev => ({ ...prev, [banner.id]: true }))
                     }
                   />

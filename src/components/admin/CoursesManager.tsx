@@ -22,6 +22,7 @@ import {
   computeNextBatchCode,
   getBatchDisplayCode,
 } from '../../utils/identifiers';
+import { BannerImage } from '../common/BannerImage';
 import { BannerPicker } from './BannerPicker';
 import {
   ArrowDown,
@@ -617,13 +618,10 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
                         <div className="flex items-center gap-3 min-w-0">
                           <div className={`w-12 h-8 rounded-lg overflow-hidden shrink-0 border border-slate-200/80 ${getBannerPreset(c.bannerUrl).gradientClass}`}>
                             {isSafeImageBannerUrl(c.bannerUrl) ? (
-                              <img
+                              <BannerImage
                                 src={c.bannerUrl}
                                 alt=""
                                 className="w-full h-full object-cover"
-                                onError={e => {
-                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                                }}
                               />
                             ) : null}
                           </div>
@@ -812,6 +810,7 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
                 value={form.bannerUrl}
                 onChange={val => setForm(prev => ({ ...prev, bannerUrl: val }))}
                 label="Batch Banner"
+                purpose="course"
               />
 
               <div className="space-y-3">

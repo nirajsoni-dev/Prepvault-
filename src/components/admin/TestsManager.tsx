@@ -26,6 +26,7 @@ import {
   testTabsConfigToList,
 } from '../../utils/testTabs';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { BannerPicker } from './BannerPicker';
 import {
   ArrowDown,
@@ -881,13 +882,10 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                         <div className="flex items-center gap-3 min-w-0">
                           <div className={`w-11 h-7 rounded-md overflow-hidden shrink-0 border border-slate-200/80 ${getBannerPreset(t.bannerUrl).gradientClass}`}>
                             {isSafeImageBannerUrl(t.bannerUrl) ? (
-                              <img
+                              <BannerImage
                                 src={t.bannerUrl}
                                 alt=""
                                 className="w-full h-full object-cover"
-                                onError={e => {
-                                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                                }}
                               />
                             ) : null}
                           </div>
@@ -1000,6 +998,7 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                 value={form.bannerUrl}
                 onChange={val => setForm(prev => ({ ...prev, bannerUrl: val }))}
                 label="Test Series Banner"
+                purpose="test"
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

@@ -4,6 +4,7 @@ import { EXAMS_LIST } from '../../data/mockData';
 import { TestTabId } from '../../types';
 import { courseMatchesExam } from '../../utils/courseMeta';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { TAB_ID_TO_CATEGORY, testTabsConfigToList } from '../../utils/testTabs';
 import { TestCard } from './HomeScreen';
 import { ExamSelectionModal } from './ExamSelectionModal';
@@ -319,13 +320,10 @@ export const TestsScreen: React.FC = () => {
                   {course.bannerUrl && (
                     <div className={`relative h-16 w-full overflow-hidden ${getBannerPreset(course.bannerUrl).gradientClass}`}>
                       {isSafeImageBannerUrl(course.bannerUrl) && (
-                        <img
+                        <BannerImage
                           src={course.bannerUrl}
                           alt={course.title}
                           className="w-full h-full object-cover"
-                          onError={e => {
-                            (e.currentTarget as HTMLImageElement).style.display = 'none';
-                          }}
                         />
                       )}
                       <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent pointer-events-none" />

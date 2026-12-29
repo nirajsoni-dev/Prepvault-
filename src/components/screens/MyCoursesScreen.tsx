@@ -4,6 +4,7 @@ import { EXAMS_LIST } from '../../data/mockData';
 import { ExamType, ManagedCourse } from '../../types';
 import { courseMatchesExam, formatCourseExamsLabel } from '../../utils/courseMeta';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
+import { BannerImage } from '../common/BannerImage';
 import { getBatchDisplayCode } from '../../utils/identifiers';
 import { CheckoutConfirmPayload, CourseCheckoutModal } from '../course/CourseCheckoutModal';
 import {
@@ -265,13 +266,10 @@ export const MyCoursesScreen: React.FC = () => {
                 {/* Batch Banner Header */}
                 <div className={`relative overflow-hidden px-5 py-4 text-white ${getBannerPreset(course.bannerUrl).gradientClass}`}>
                   {isSafeImageBannerUrl(course.bannerUrl) && (
-                    <img
+                    <BannerImage
                       src={course.bannerUrl}
                       alt={course.title}
                       className="absolute inset-0 w-full h-full object-cover"
-                      onError={e => {
-                        (e.currentTarget as HTMLImageElement).style.display = 'none';
-                      }}
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/55 to-slate-950/35 pointer-events-none" />

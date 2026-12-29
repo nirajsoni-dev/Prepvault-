@@ -1,10 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { VideoSolutionPlayer } from '../common/VideoSolutionPlayer';
 import {
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
+  FileText,
   Flame,
+  PlayCircle,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -18,6 +21,7 @@ interface SessionQuestion {
   options: { id: string; text: string }[];
   correctAnswer: string;
   explanation: string;
+  videoSolutionUrl?: string;
   metaBadge?: string;
 }
 
@@ -37,6 +41,7 @@ export const PracticeSessionScreen: React.FC = () => {
   const [selectedOpt, setSelectedOpt] = useState<string | null>(null);
   const [numericalAnswer, setNumericalAnswer] = useState('');
   const [isAnswerChecked, setIsAnswerChecked] = useState(false);
+  const [solutionTab, setSolutionTab] = useState<'text' | 'video'>('text');
   const [streak, setStreak] = useState(0);
 
   const isPyqMode = Boolean(activePracticePyqs && activePracticePyqs.questions.length > 0);
@@ -53,7 +58,8 @@ export const PracticeSessionScreen: React.FC = () => {
         })),
         correctAnswer: (pq.correctAnswerText || '').trim(),
         explanation:
-          pq.explanation?.trim() || 'No detailed explanation provided for this question yet.',
+          pq.explanation?.trim() || 'No detailed text explanation provided for this question yet.',
+        videoSolutionUrl: (pq.videoSolutionUrl || '').trim(),
         metaBadge: [pq.year, pq.shift, pq.chapter].filter(Boolean).join(' · '),
       }));
     }
@@ -106,6 +112,7 @@ export const PracticeSessionScreen: React.FC = () => {
 
   const handleCheckAnswer = () => {
     if (!userAnswer) return;
+    setSolutionTab('text');
     setIsAnswerChecked(true);
     incrementChallengeProgress('practice', 1);
     if (isCorrect) {
@@ -138,6 +145,7 @@ export const PracticeSessionScreen: React.FC = () => {
     setSelectedOpt(null);
     setNumericalAnswer('');
     setIsAnswerChecked(false);
+    setSolutionTab('text');
     if (currentIdx < practiceQuestions.length - 1) {
       setCurrentIdx(prev => prev + 1);
     } else {
@@ -270,31 +278,90 @@ export const PracticeSessionScreen: React.FC = () => {
           </div>
         )}
 
-        {/* Instant Explanation Box */}
+        {/* Instant Text + Video Solution Box */}
         {isAnswerChecked && (
           <div
-            className={`p-4 rounded-2xl border space-y-2 animate-in fade-in duration-200 ${
+            className={`p-4 rounded-2xl border space-y-3 animate-in fade-in duration-200 ${
               isCorrect
                 ? 'bg-emerald-50/80 border-emerald-200'
                 : 'bg-rose-50/80 border-rose-200'
             }`}
           >
-            <div className="flex items-center gap-1.5 font-bold text-xs">
-              {isCorrect ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span className="text-emerald-800">Correct Answer! Keep it up!</span>
-                </>
-              ) : (
-                <>
-                  <XCircle className="w-4 h-4 text-rose-600" />
-                  <span className="text-rose-800">Incorrect. Check the explanation below:</span>
-                </>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-bold text-xs">
+                {isCorrect ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span className="text-emerald-800">Correct Answer! Keep it up!</span>
+                  </>
+                ) : (
+                  <>
+                    <XCircle className="w-4 h-4 text-rose-600" />
+                    <span className="text-rose-800">Incorrect. Check the solution below:</span>
+                  </>
+                )}
+              </div>
+
+              {q.videoSolutionUrl && (
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-white/90 border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setSolutionTab('text')}
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                      solutionTab === 'text'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <FileText className="w-3 h-3" />
+                    <span>Text Solution</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSolutionTab('video')}
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                      solutionTab === 'video'
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <PlayCircle className="w-3 h-3" />
+                    <span>Video Solution</span>
+                  </button>
+                </div>
               )}
             </div>
-            <p className="text-xs text-slate-700 leading-relaxed font-normal whitespace-pre-line">
-              {q.explanation}
-            </p>
+
+            {solutionTab === 'video' && q.videoSolutionUrl ? (
+              <div className="space-y-2.5">
+                <VideoSolutionPlayer
+                  src={q.videoSolutionUrl}
+                  title={`Video solution — ${headerTitle}`}
+                />
+                {q.explanation && (
+                  <p className="text-[11px] text-slate-600 leading-relaxed pt-1 border-t border-slate-200/70">
+                    <span className="font-semibold text-slate-800">Quick note: </span>
+                    {q.explanation}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-xs text-slate-700 leading-relaxed font-normal whitespace-pre-line">
+                  {q.explanation}
+                </p>
+                {q.videoSolutionUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setSolutionTab('video')}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <PlayCircle className="w-3.5 h-3.5" />
+                    <span>Watch Video Solution</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

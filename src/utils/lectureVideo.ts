@@ -69,6 +69,21 @@ export function getSafeVideoEmbed(raw?: string, autoplay = true): VideoEmbedInfo
       }
     }
 
+    // Google Drive video share links
+    if (host.includes('drive.google.com')) {
+      const fileMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,60})/);
+      const idParam = parsed.searchParams.get('id');
+      const driveId = fileMatch ? fileMatch[1] : idParam && /^[a-zA-Z0-9_-]{10,60}$/.test(idParam) ? idParam : '';
+      if (driveId) {
+        return {
+          kind: 'youtube',
+          src: `https://drive.google.com/file/d/${driveId}/preview`,
+          platformLabel: 'Google Drive',
+          supportsIframe: true,
+        };
+      }
+    }
+
     return { kind: 'external', src: parsed.toString(), platformLabel: 'External Stream', supportsIframe: false };
   } catch {
     return { kind: 'none', src: '', platformLabel: 'No video', supportsIframe: false };

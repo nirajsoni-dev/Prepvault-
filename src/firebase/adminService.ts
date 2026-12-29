@@ -3681,6 +3681,11 @@ function sanitizePyqPayload(
       : [];
   const rawYear = Math.round(Number(input.year) || new Date().getFullYear());
   const safeYear = Math.max(1990, Math.min(2035, rawYear));
+  const rawVideo = (input.videoSolutionUrl || '').trim().slice(0, 500);
+  const safeVideo =
+    /^video:\/\/[a-zA-Z0-9_-]{4,128}$/.test(rawVideo) || isSafeHttpUrl(rawVideo)
+      ? rawVideo
+      : '';
   return {
     id,
     examId: input.examId,
@@ -3693,6 +3698,7 @@ function sanitizePyqPayload(
     options: cleanOptions,
     correctAnswerText: (input.correctAnswerText || '').trim().slice(0, 200),
     explanation: (input.explanation || '').trim().slice(0, 2000),
+    videoSolutionUrl: safeVideo,
     difficulty: (['Easy', 'Moderate', 'Hard'].includes(input.difficulty) ? input.difficulty : 'Moderate') as 'Easy' | 'Moderate' | 'Hard',
     isActive: input.isActive !== false,
     createdBy: uid.slice(0, 128),
