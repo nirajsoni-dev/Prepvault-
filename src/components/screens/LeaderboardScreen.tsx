@@ -8,8 +8,8 @@ import {
 } from '../../types';
 import {
   fetchBatchXpConfig,
-  fetchBatchXpMembers,
-  fetchExamLeaderboard,
+  subscribeBatchXpMembers,
+  subscribeExamLeaderboard,
   upsertStudentBatchXpMember,
 } from '../../firebase/adminService';
 import {
@@ -54,20 +54,19 @@ export const LeaderboardScreen: React.FC = () => {
   );
 
   useEffect(() => {
-    let cancelled = false;
     setExamLoading(true);
-    fetchExamLeaderboard(selectedExam, 100)
-      .then(rows => {
-        if (!cancelled) setExamRows(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setExamRows([]);
-      })
-      .finally(() => {
-        if (!cancelled) setExamLoading(false);
-      });
+    const unsubscribe = subscribeExamLeaderboard(
+      selectedExam,
+      rows => {
+        setExamRows(rows);
+        setExamLoading(false);
+      },
+      100
+    );
+    const fallbackTimer = setTimeout(() => setExamLoading(false), 3500);
     return () => {
-      cancelled = true;
+      clearTimeout(fallbackTimer);
+      unsubscribe();
     };
   }, [selectedExam]);
 
@@ -114,9 +113,22 @@ export const LeaderboardScreen: React.FC = () => {
     if (activeTab !== 'batch' || !selectedBatchId) return;
     let cancelled = false;
     setBatchLoading(true);
-    const load = async () => {
+
+    const unsubscribe = subscribeBatchXpMembers(
+      selectedBatchId,
+      mems => {
+        if (!cancelled) {
+          setBatchMembers(mems);
+          setBatchLoading(false);
+        }
+      },
+      300
+    );
+
+    const syncMeta = async () => {
       try {
         const cfg = await fetchBatchXpConfig(selectedBatchId);
+        if (!cancelled) setBatchConfig(cfg);
         if (currentUser && enrolledIdSet.has(selectedBatchId)) {
           await upsertStudentBatchXpMember(
             selectedBatchId,
@@ -125,22 +137,19 @@ export const LeaderboardScreen: React.FC = () => {
             cfg.groupSize
           );
         }
-        const mems = await fetchBatchXpMembers(selectedBatchId, 300);
-        if (!cancelled) {
-          setBatchConfig(cfg);
-          setBatchMembers(mems);
-        }
       } catch {
-        if (!cancelled) setBatchMembers([]);
+        // Ignore transient config errors; live member listener remains active
       } finally {
         if (!cancelled) setBatchLoading(false);
       }
     };
-    load();
+    syncMeta();
+
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [activeTab, selectedBatchId, currentUser, enrolledIdSet]);
+  }, [activeTab, selectedBatchId, currentUser?.id, currentUser?.xp, enrolledIdSet]);
 
   const cohortGroups = useMemo(
     () => partitionIntoCohorts(batchMembers, batchConfig, true),

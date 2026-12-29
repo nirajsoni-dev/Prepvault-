@@ -1307,11 +1307,16 @@ service cloud.firestore {
                'isActive', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'id', 'examId', 'subject', 'chapter', 'year', 'shift',
+               'id', 'questionCode', 'setKind', 'classLevel', 'questionOrder',
+               'examId', 'subject', 'chapter', 'year', 'shift',
                'questionText', 'questionType', 'options', 'correctAnswerText',
                'explanation', 'videoSolutionUrl', 'difficulty', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == pyqId &&
+             (!('questionCode' in data) || isValidStringBounds(data.questionCode, 0, 40)) &&
+             (!('setKind' in data) || (data.setKind is string && data.setKind in ['pyq', 'dpp'])) &&
+             (!('classLevel' in data) || isValidStringBounds(data.classLevel, 0, 40)) &&
+             (!('questionOrder' in data) || (data.questionOrder is number && data.questionOrder >= 1 && data.questionOrder <= 99999)) &&
              isValidExamId(data.examId) &&
              isValidStringBounds(data.subject, 1, 60) &&
              isValidStringBounds(data.chapter, 1, 120) &&
@@ -2302,6 +2307,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt == request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
+                         'questionCode', 'setKind', 'classLevel', 'questionOrder',
                          'examId', 'subject', 'chapter', 'year', 'shift',
                          'questionText', 'questionType', 'options', 'correctAnswerText',
                          'explanation', 'videoSolutionUrl', 'difficulty', 'isActive', 'updatedAt'

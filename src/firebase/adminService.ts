@@ -63,6 +63,7 @@ import { sanitizeBannerValue } from '../utils/banners';
 import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
 import {
   computeNextBatchCode,
+  computeNextQuestionCode,
   generateStaffCode,
   isValidPhoneE164,
   normalizePhoneE164,
@@ -2821,6 +2822,30 @@ export async function fetchExamLeaderboard(
   }
 }
 
+export function subscribeExamLeaderboard(
+  examId: ExamType,
+  onData: (rows: LeaderboardEntry[]) => void,
+  maxRows = 100
+): Unsubscribe {
+  const q = query(
+    collection(db, 'leaderboards'),
+    where('examId', '==', examId),
+    limit(maxRows)
+  );
+  return onSnapshot(
+    q,
+    snap => {
+      const rows = snap.docs
+        .map(d => mapLeaderboardDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.xp - a.xp || b.level - a.level || a.displayName.localeCompare(b.displayName));
+      onData(rows);
+    },
+    error => {
+      console.debug('subscribeExamLeaderboard error:', error);
+    }
+  );
+}
+
 export async function adminUpdateLeaderboardEntry(entry: {
   userId: string;
   displayName: string;
@@ -3130,6 +3155,27 @@ export async function fetchBatchXpMembers(
     console.debug('fetchBatchXpMembers error:', error);
     return [];
   }
+}
+
+export function subscribeBatchXpMembers(
+  courseId: string,
+  onData: (members: BatchXpMember[]) => void,
+  maxRows = 300
+): Unsubscribe {
+  const safeCourseId = sanitizeId(courseId, 'course');
+  const q = query(collection(db, 'courses', safeCourseId, 'xpMembers'), limit(maxRows));
+  return onSnapshot(
+    q,
+    snap => {
+      const list = snap.docs
+        .map(d => mapBatchXpMemberDoc(safeCourseId, d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.groupNumber - b.groupNumber || b.xp - a.xp || a.displayName.localeCompare(b.displayName));
+      onData(list);
+    },
+    error => {
+      console.debug('subscribeBatchXpMembers error:', error);
+    }
+  );
 }
 
 export async function upsertStudentBatchXpMember(
@@ -3686,8 +3732,20 @@ function sanitizePyqPayload(
     /^video:\/\/[a-zA-Z0-9_-]{4,128}$/.test(rawVideo) || isSafeHttpUrl(rawVideo)
       ? rawVideo
       : '';
+  const safeSetKind: 'pyq' | 'dpp' = input.setKind === 'dpp' ? 'dpp' : 'pyq';
+  const safeClassLevel = (input.classLevel || 'All').trim().slice(0, 40) || 'All';
+  const safeQuestionCode = (input.questionCode || '').trim().toUpperCase().slice(0, 40);
+  const rawOrder = Number(input.questionOrder);
+  const safeOrder =
+    Number.isFinite(rawOrder) && rawOrder >= 1
+      ? Math.min(99999, Math.round(rawOrder))
+      : undefined;
   return {
     id,
+    ...(safeQuestionCode ? { questionCode: safeQuestionCode } : {}),
+    setKind: safeSetKind,
+    classLevel: safeClassLevel,
+    ...(safeOrder ? { questionOrder: safeOrder } : {}),
     examId: input.examId,
     subject: (input.subject || 'General').trim().slice(0, 60) || 'General',
     chapter: (input.chapter || 'General').trim().slice(0, 120) || 'General',
@@ -3707,13 +3765,20 @@ function sanitizePyqPayload(
 
 export async function adminSavePyq(
   input: Omit<PyqQuestion, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>,
-  existingId?: string
+  existingId?: string,
+  existingPool?: Pick<PyqQuestion, 'examId' | 'subject' | 'classLevel' | 'questionCode' | 'questionOrder'>[]
 ): Promise<string> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Must be signed in as admin.');
   const id = existingId ? sanitizeId(existingId, 'pyq') : generateSafeId('pyq');
   const path = `pyqs/${id}`;
-  const clean = sanitizePyqPayload(input, id, uid);
+  let prepared = input;
+  if (!input.questionCode && !existingId) {
+    const pool = existingPool || (await adminFetchAllPyqs([input.examId], 400).catch(() => []));
+    const next = computeNextQuestionCode(input.examId, input.subject, input.classLevel || 'All', pool);
+    prepared = { ...input, questionCode: next.questionCode, questionOrder: next.questionOrder };
+  }
+  const clean = sanitizePyqPayload(prepared, id, uid);
   if (clean.questionText.length < 2) throw new Error('Question text must be at least 2 characters.');
   if (!clean.correctAnswerText) throw new Error('Correct answer is required.');
 
@@ -3724,14 +3789,14 @@ export async function adminSavePyq(
         ...updateFields,
         updatedAt: serverTimestamp(),
       });
-      await writeAuditLog('update_pyq', 'pyq', id, `Updated PYQ (${clean.examId} · ${clean.subject} · ${clean.year})`);
+      await writeAuditLog('update_pyq', 'pyq', id, `Updated ${clean.setKind.toUpperCase()} (${clean.questionCode || clean.examId} · ${clean.subject})`);
     } else {
       await setDoc(doc(db, 'pyqs', id), {
         ...clean,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await writeAuditLog('create_pyq', 'pyq', id, `Added PYQ (${clean.examId} · ${clean.subject} · ${clean.year})`);
+      await writeAuditLog('create_pyq', 'pyq', id, `Added ${clean.setKind.toUpperCase()} (${clean.questionCode || clean.examId} · ${clean.subject})`);
     }
     return id;
   } catch (error) {
@@ -3741,15 +3806,50 @@ export async function adminSavePyq(
 }
 
 export async function adminBulkUploadPyqs(
-  items: Array<Omit<PyqQuestion, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>>
+  items: Array<Omit<PyqQuestion, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>>,
+  existingPool?: Pick<PyqQuestion, 'examId' | 'subject' | 'classLevel' | 'questionCode' | 'questionOrder'>[]
 ): Promise<number> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Must be signed in as admin.');
   const valid = items.filter(it => (it.questionText || '').trim().length >= 2 && (it.correctAnswerText || '').trim().length >= 1);
-  if (valid.length === 0) throw new Error('No valid PYQ rows found to upload.');
+  if (valid.length === 0) throw new Error('No valid PYQ/DPP rows found to upload.');
+
+  const tracker: Pick<PyqQuestion, 'examId' | 'subject' | 'classLevel' | 'questionCode' | 'questionOrder'>[] = [
+    ...(existingPool || (await adminFetchAllPyqs(undefined, 500).catch(() => []))),
+  ];
+
+  const enriched = valid.map(it => {
+    const classLevel = (it.classLevel || 'All').trim() || 'All';
+    if (it.questionCode && it.questionCode.trim()) {
+      const code = it.questionCode.trim().toUpperCase().slice(0, 40);
+      tracker.push({
+        examId: it.examId,
+        subject: it.subject,
+        classLevel,
+        questionCode: code,
+        questionOrder: it.questionOrder,
+      });
+      return { ...it, classLevel, questionCode: code };
+    }
+    const next = computeNextQuestionCode(it.examId, it.subject, classLevel, tracker);
+    tracker.push({
+      examId: it.examId,
+      subject: it.subject,
+      classLevel,
+      questionCode: next.questionCode,
+      questionOrder: next.questionOrder,
+    });
+    return {
+      ...it,
+      classLevel,
+      questionCode: next.questionCode,
+      questionOrder: next.questionOrder,
+    };
+  });
+
   let count = 0;
-  for (let i = 0; i < valid.length; i += 250) {
-    const chunk = valid.slice(i, i + 250);
+  for (let i = 0; i < enriched.length; i += 250) {
+    const chunk = enriched.slice(i, i + 250);
     const batch = writeBatch(db);
     chunk.forEach((it, offset) => {
       const id = generateSafeId(`pyq${i + offset}`);
@@ -3763,7 +3863,7 @@ export async function adminBulkUploadPyqs(
     });
     await batch.commit();
   }
-  await writeAuditLog('bulk_upload_pyq', 'pyq', 'bulk', `Bulk uploaded ${count} PYQ questions`);
+  await writeAuditLog('bulk_upload_pyq', 'pyq', 'bulk', `Bulk uploaded ${count} PYQ/DPP questions`);
   return count;
 }
 

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { EXAMS_LIST } from '../../data/mockData';
 import { PyqQuestion, SubjectType } from '../../types';
+import { QuestionPdfModal } from '../common/QuestionPdfModal';
+import { QuestionPdfOptions } from '../../utils/questionPdfGenerator';
 import {
   Archive,
   Atom,
@@ -9,6 +11,7 @@ import {
   BrainCircuit,
   Calculator,
   Dna,
+  FileText,
   FlaskConical,
   Languages,
   Play,
@@ -34,10 +37,12 @@ export const PracticeScreen: React.FC = () => {
   const [activeSubject, setActiveSubject] = useState<SubjectType>(availableSubjects[0] || 'physics');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // PYQ Archive filters
+  // PYQ / DPP Archive filters
+  const [pyqKind, setPyqKind] = useState<'all' | 'pyq' | 'dpp'>('all');
   const [pyqSubject, setPyqSubject] = useState<string>('all');
   const [pyqChapter, setPyqChapter] = useState<string>('all');
   const [pyqYear, setPyqYear] = useState<string>('all');
+  const [pdfPayload, setPdfPayload] = useState<QuestionPdfOptions | null>(null);
 
   useEffect(() => {
     if (!practicePyqFilter) return;
@@ -109,6 +114,8 @@ export const PracticeScreen: React.FC = () => {
   const filteredPyqs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return examPyqs.filter(item => {
+      const itemKind = item.setKind === 'dpp' ? 'dpp' : 'pyq';
+      const matchKind = pyqKind === 'all' || itemKind === pyqKind;
       const matchSub = pyqSubject === 'all' || item.subject.trim().toLowerCase() === pyqSubject.toLowerCase();
       const matchCh = pyqChapter === 'all' || item.chapter.trim().toLowerCase() === pyqChapter.toLowerCase();
       const matchYear = pyqYear === 'all' || String(item.year) === pyqYear;
@@ -117,24 +124,27 @@ export const PracticeScreen: React.FC = () => {
         item.chapter.toLowerCase().includes(q) ||
         item.subject.toLowerCase().includes(q) ||
         item.questionText.toLowerCase().includes(q) ||
+        (item.questionCode || '').toLowerCase().includes(q) ||
         String(item.year).includes(q);
-      return matchSub && matchCh && matchYear && matchSearch;
+      return matchKind && matchSub && matchCh && matchYear && matchSearch;
     });
-  }, [examPyqs, pyqSubject, pyqChapter, pyqYear, searchQuery]);
+  }, [examPyqs, pyqKind, pyqSubject, pyqChapter, pyqYear, searchQuery]);
 
   const pyqGroups = useMemo(() => {
     const map = new Map<
       string,
-      { key: string; subject: string; chapter: string; year: number; questions: PyqQuestion[] }
+      { key: string; setKind: 'pyq' | 'dpp'; subject: string; chapter: string; year: number; questions: PyqQuestion[] }
     >();
     filteredPyqs.forEach(item => {
-      const key = `${item.subject.trim().toLowerCase()}__${item.chapter.trim().toLowerCase()}__${item.year}`;
+      const kind: 'pyq' | 'dpp' = item.setKind === 'dpp' ? 'dpp' : 'pyq';
+      const key = `${kind}__${item.subject.trim().toLowerCase()}__${item.chapter.trim().toLowerCase()}__${item.year}`;
       const existing = map.get(key);
       if (existing) {
         existing.questions.push(item);
       } else {
         map.set(key, {
           key,
+          setKind: kind,
           subject: item.subject.trim(),
           chapter: item.chapter.trim(),
           year: item.year,
@@ -191,7 +201,7 @@ export const PracticeScreen: React.FC = () => {
             }`}
           >
             <Archive className="w-3.5 h-3.5" />
-            PYQ Archive ({examPyqs.length})
+            PYQ &amp; DPP ({examPyqs.length})
           </button>
         </div>
       </header>
@@ -294,9 +304,35 @@ export const PracticeScreen: React.FC = () => {
           </section>
         </>
       ) : (
-        /* PYQ Archive Mode: Subject -> Chapter -> Year */
+        /* PYQ & DPP Archive Mode: Quiz Mode + Auto-Generated Watermarked PDF Practice Mode */
         <div className="space-y-4">
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-3.5">
+            {/* Kind Filter: All / PYQ / DPP */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+                {([
+                  { id: 'all', label: 'All Sets' },
+                  { id: 'pyq', label: 'PYQ Sets' },
+                  { id: 'dpp', label: 'DPP Sets' },
+                ] as const).map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPyqKind(tab.id)}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      pyqKind === tab.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Choose <strong className="text-slate-700">Quiz Mode</strong> (interactive) or{' '}
+                <strong className="text-emerald-700">Practice Mode</strong> (auto PDF with answers)
+              </span>
+            </div>
+
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               {/* Subject Pills */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
@@ -417,22 +453,42 @@ export const PracticeScreen: React.FC = () => {
                 {pyqGroups.length} {pyqGroups.length === 1 ? 'set' : 'sets'}
               </span>
               {filteredPyqs.length > 0 && pyqGroups.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    startPyqPracticeSession({
-                      title: `${currentExam.shortName} PYQ Practice`,
-                      subject: pyqSubject === 'all' ? 'Mixed Subjects' : pyqSubject,
-                      chapter: pyqChapter === 'all' ? undefined : pyqChapter,
-                      year: pyqYear === 'all' ? undefined : Number(pyqYear),
-                      questions: filteredPyqs,
-                    })
-                  }
-                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Play className="w-3 h-3 fill-current" />
-                  Practice All Filtered ({filteredPyqs.length})
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      startPyqPracticeSession({
+                        title: `${currentExam.shortName} ${pyqKind === 'dpp' ? 'DPP' : pyqKind === 'pyq' ? 'PYQ' : 'PYQ & DPP'} Quiz`,
+                        subject: pyqSubject === 'all' ? 'Mixed Subjects' : pyqSubject,
+                        chapter: pyqChapter === 'all' ? undefined : pyqChapter,
+                        year: pyqYear === 'all' ? undefined : Number(pyqYear),
+                        questions: filteredPyqs,
+                      })
+                    }
+                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    Quiz Mode ({filteredPyqs.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPdfPayload({
+                        title: `${currentExam.shortName} ${pyqKind === 'dpp' ? 'DPP' : pyqKind === 'pyq' ? 'PYQ' : 'PYQ & DPP'} Practice`,
+                        examShortName: currentExam.shortName,
+                        subject: pyqSubject === 'all' ? 'Mixed Subjects' : pyqSubject,
+                        chapter: pyqChapter === 'all' ? undefined : pyqChapter,
+                        year: pyqYear === 'all' ? undefined : Number(pyqYear),
+                        setKind: pyqKind === 'all' ? 'mixed' : pyqKind,
+                        questions: filteredPyqs,
+                      })
+                    }
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileText className="w-3 h-3" />
+                    Practice Mode PDF ({filteredPyqs.length})
+                  </button>
+                </div>
               )}
             </div>
 
@@ -466,47 +522,82 @@ export const PracticeScreen: React.FC = () => {
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {pyqGroups.map(group => (
-                  <div
-                    key={group.key}
-                    className="bg-white border border-slate-200/80 hover:border-indigo-300 rounded-2xl p-5 flex items-center justify-between gap-4 transition-colors"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                        <span className="text-indigo-700">{group.subject}</span>
-                        <span className="text-slate-300">·</span>
-                        <span className="font-mono text-amber-700">{group.year}</span>
-                      </div>
-                      <h3 className="font-display text-base font-semibold text-slate-900 truncate">
-                        {group.chapter}
-                      </h3>
-                      <p className="text-xs text-slate-500 tabular-nums">
-                        {group.questions.length} {group.questions.length === 1 ? 'question' : 'questions'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        startPyqPracticeSession({
-                          title: `${group.subject} · ${group.chapter}`,
-                          subject: group.subject,
-                          chapter: group.chapter,
-                          year: group.year,
-                          questions: group.questions,
-                        })
-                      }
-                      className="px-4 py-2.5 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                {pyqGroups.map(group => {
+                  const isDpp = group.setKind === 'dpp';
+                  return (
+                    <div
+                      key={group.key}
+                      className="bg-white border border-slate-200/80 hover:border-indigo-300 rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors"
                     >
-                      <Play className="w-3 h-3 fill-current" />
-                      Start PYQ
-                    </button>
-                  </div>
-                ))}
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                          <span
+                            className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                              isDpp
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {isDpp ? 'DPP' : 'PYQ'}
+                          </span>
+                          <span className="text-indigo-700">{group.subject}</span>
+                          <span className="text-slate-300">·</span>
+                          <span className="font-mono text-amber-700">{group.year}</span>
+                        </div>
+                        <h3 className="font-display text-base font-semibold text-slate-900 truncate">
+                          {group.chapter}
+                        </h3>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          {group.questions.length} {group.questions.length === 1 ? 'question' : 'questions'} · Unique IDs + Video &amp; Text Solutions
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            startPyqPracticeSession({
+                              title: `${group.subject} · ${group.chapter}`,
+                              subject: group.subject,
+                              chapter: group.chapter,
+                              year: group.year,
+                              questions: group.questions,
+                            })
+                          }
+                          className="px-3 py-2.5 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          Quiz Mode
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPdfPayload({
+                              title: `${group.subject} · ${group.chapter} (${isDpp ? 'DPP' : 'PYQ'})`,
+                              examShortName: currentExam.shortName,
+                              subject: group.subject,
+                              chapter: group.chapter,
+                              year: group.year,
+                              setKind: group.setKind,
+                              questions: group.questions,
+                            })
+                          }
+                          className="px-3 py-2.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 hover:border-emerald-600 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          Practice Mode
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
         </div>
       )}
+
+      <QuestionPdfModal payload={pdfPayload} onClose={() => setPdfPayload(null)} />
     </div>
   );
 };

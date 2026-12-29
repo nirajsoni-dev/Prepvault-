@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { VideoSolutionPlayer } from '../common/VideoSolutionPlayer';
+import { getQuestionDisplayCode } from '../../utils/identifiers';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -16,6 +17,8 @@ const PRACTICE_MAX_XP = 40;
 
 interface SessionQuestion {
   id: string;
+  questionCode?: string;
+  setKind?: 'pyq' | 'dpp';
   question: string;
   questionType: 'single' | 'numerical';
   options: { id: string; text: string }[];
@@ -48,8 +51,10 @@ export const PracticeSessionScreen: React.FC = () => {
 
   const practiceQuestions: SessionQuestion[] = useMemo(() => {
     if (activePracticePyqs && activePracticePyqs.questions.length > 0) {
-      return activePracticePyqs.questions.map(pq => ({
+      return activePracticePyqs.questions.map((pq, idx) => ({
         id: pq.id,
+        questionCode: getQuestionDisplayCode(pq, idx + 1),
+        setKind: pq.setKind === 'dpp' ? 'dpp' : 'pyq',
         question: pq.questionText,
         questionType: pq.questionType === 'numerical' ? 'numerical' : 'single',
         options: (pq.options || []).map(opt => ({
@@ -195,7 +200,23 @@ export const PracticeSessionScreen: React.FC = () => {
           <span>
             Question {currentIdx + 1} of {practiceQuestions.length}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {q.questionCode && (
+              <span className="font-mono font-bold text-slate-800 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md text-[10px]">
+                {q.questionCode}
+              </span>
+            )}
+            {q.setKind && (
+              <span
+                className={`font-bold uppercase px-1.5 py-0.5 rounded-md text-[10px] border ${
+                  q.setKind === 'dpp'
+                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {q.setKind}
+              </span>
+            )}
             {q.metaBadge && (
               <span className="font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md text-[11px]">
                 {q.metaBadge}

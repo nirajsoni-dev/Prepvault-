@@ -793,6 +793,10 @@ export interface ManagedSubject {
 
 export interface PyqQuestion {
   id: string;
+  questionCode?: string;
+  setKind?: 'pyq' | 'dpp';
+  classLevel?: string;
+  questionOrder?: number;
   examId: ExamType;
   subject: string;
   chapter: string;

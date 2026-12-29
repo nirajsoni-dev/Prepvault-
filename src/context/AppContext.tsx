@@ -86,6 +86,7 @@ import {
   fetchPublishedTests,
   fetchTestTabsConfig,
   syncUserLeaderboardEntry,
+  upsertStudentBatchXpMember,
 } from '../firebase/adminService';
 import { fetchPublishedBlogPosts } from '../firebase/blogService';
 import { fetchActiveHomeBanners } from '../firebase/bannerService';
@@ -776,13 +777,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const prevXpPart = prevKey ? prevKey.split('|')[4] : '';
           const xpUnchanged = Boolean(prevKey) && prevXpPart === String(currentUser.xp ?? 0);
           syncUserLeaderboardEntry(currentUser, tier.level, tier.title, !prevKey || xpUnchanged).catch(() => {});
+          // Also auto-update enrolled batch XP league docs whenever XP actually changes
+          if (prevKey && !xpUnchanged) {
+            const activeEnrolledIds = Array.from(
+              new Set(
+                enrollments
+                  .filter(e => !e.status || e.status === 'active')
+                  .map(e => e.courseId)
+                  .filter(Boolean)
+              )
+            ).slice(0, 12);
+            activeEnrolledIds.forEach(courseId => {
+              upsertStudentBatchXpMember(courseId, currentUser, currentUser.xp ?? 0).catch(() => {});
+            });
+          }
         }
       }
     } else {
       localStorage.removeItem('prepvault_user');
       lastLeaderboardSyncRef.current = '';
     }
-  }, [currentUser, xpLevels]);
+  }, [currentUser, xpLevels, enrollments]);
 
   useEffect(() => {
     localStorage.setItem('prepvault_attempts', JSON.stringify(attempts));

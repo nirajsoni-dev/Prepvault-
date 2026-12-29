@@ -13,6 +13,11 @@ import {
 } from '../../firebase/videoSolutionService';
 import { VideoSolutionPlayer } from '../common/VideoSolutionPlayer';
 import {
+  BATCH_CLASS_OPTIONS,
+  computeNextQuestionCode,
+  getQuestionDisplayCode,
+} from '../../utils/identifiers';
+import {
   Archive,
   Edit2,
   Loader2,
@@ -47,6 +52,8 @@ const DEFAULT_SUBJECT_OPTIONS = [
 ];
 
 const EMPTY_FORM = {
+  setKind: 'pyq' as 'pyq' | 'dpp',
+  classLevel: 'Class 12',
   examId: 'jee-main' as ExamType,
   subject: 'Physics',
   chapter: '',
@@ -97,6 +104,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
   }, [subjects, pyqs]);
 
   const [search, setSearch] = useState('');
+  const [kindFilter, setKindFilter] = useState<'all' | 'pyq' | 'dpp'>('all');
   const [examFilter, setExamFilter] = useState('all');
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
@@ -112,6 +120,8 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
 
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [bulkMode, setBulkMode] = useState<'pipe' | 'json'>('pipe');
+  const [bulkSetKind, setBulkSetKind] = useState<'pyq' | 'dpp'>('pyq');
+  const [bulkClassLevel, setBulkClassLevel] = useState('Class 12');
   const [bulkExamId, setBulkExamId] = useState<ExamType>(availableExams[0]?.id || 'jee-main');
   const [bulkSubject, setBulkSubject] = useState('Physics');
   const [bulkChapter, setBulkChapter] = useState('');
@@ -130,6 +140,8 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return pyqs.filter(p => {
+      const k = p.setKind === 'dpp' ? 'dpp' : 'pyq';
+      if (kindFilter !== 'all' && k !== kindFilter) return false;
       if (examFilter !== 'all' && p.examId !== examFilter) return false;
       if (subjectFilter !== 'all' && p.subject.toLowerCase() !== subjectFilter.toLowerCase()) return false;
       if (yearFilter !== 'all' && String(p.year) !== yearFilter) return false;
@@ -138,10 +150,23 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
         p.questionText.toLowerCase().includes(q) ||
         p.chapter.toLowerCase().includes(q) ||
         p.subject.toLowerCase().includes(q) ||
-        (p.shift || '').toLowerCase().includes(q)
+        (p.shift || '').toLowerCase().includes(q) ||
+        (p.questionCode || '').toLowerCase().includes(q)
       );
     });
-  }, [pyqs, search, examFilter, subjectFilter, yearFilter]);
+  }, [pyqs, search, kindFilter, examFilter, subjectFilter, yearFilter]);
+
+  const dppCount = useMemo(() => pyqs.filter(p => p.setKind === 'dpp').length, [pyqs]);
+
+  const singleNextCode = useMemo(() => {
+    if (editing?.questionCode) return editing.questionCode;
+    return computeNextQuestionCode(form.examId, form.subject, form.classLevel, pyqs).questionCode;
+  }, [editing, form.examId, form.subject, form.classLevel, pyqs]);
+
+  const bulkStartCode = useMemo(
+    () => computeNextQuestionCode(bulkExamId, bulkSubject, bulkClassLevel, pyqs).questionCode,
+    [bulkExamId, bulkSubject, bulkClassLevel, pyqs]
+  );
 
   const openCreate = () => {
     setEditing(null);
@@ -161,6 +186,8 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
     setVideoUploadInfo(null);
     setVideoUploadError(null);
     setForm({
+      setKind: item.setKind === 'dpp' ? 'dpp' : 'pyq',
+      classLevel: item.classLevel || 'All',
       examId: item.examId,
       subject: item.subject,
       chapter: item.chapter,
@@ -238,6 +265,10 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
       }
       await adminSavePyq(
         {
+          setKind: form.setKind,
+          classLevel: form.classLevel,
+          questionCode: editing?.questionCode || undefined,
+          questionOrder: editing?.questionOrder || undefined,
           examId: form.examId,
           subject: form.subject.trim() || 'General',
           chapter: form.chapter.trim(),
@@ -252,9 +283,10 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
           videoSolutionUrl: sanitizeVideoSolutionUrl(cleanVideo),
           isActive: form.isActive,
         },
-        editing?.id
+        editing?.id,
+        pyqs
       );
-      onToast(editing ? 'Updated PYQ question' : 'Added PYQ question');
+      onToast(editing ? `Updated ${form.setKind.toUpperCase()} question` : `Added ${form.setKind.toUpperCase()} question (${singleNextCode})`);
       setShowModal(false);
       await onRefresh();
     } catch (err) {
@@ -299,7 +331,12 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                 : [];
             const examRaw = String(row.examId || bulkExamId) as ExamType;
             const validExam = availableExams.some(e => e.id === examRaw) ? examRaw : bulkExamId;
+            const rawKind = String(row.setKind || row.kind || bulkSetKind).trim().toLowerCase();
+            const setKind: 'pyq' | 'dpp' = rawKind === 'dpp' ? 'dpp' : 'pyq';
+            const classLevel = String(row.classLevel || row.class || bulkClassLevel || 'All').trim();
             return {
+              setKind,
+              classLevel,
               examId: validExam,
               subject: String(row.subject || bulkSubject || 'General').trim(),
               chapter: String(row.chapter || bulkChapter || 'General').trim(),
@@ -344,6 +381,8 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
         ].filter(o => o.text);
         if (questionText && correct) {
           items.push({
+            setKind: bulkSetKind,
+            classLevel: bulkClassLevel,
             examId: bulkExamId,
             subject: bulkSubject || 'General',
             chapter: bulkChapter || 'General',
@@ -369,6 +408,8 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
         ].filter(o => o.text);
         if (questionText && correct) {
           items.push({
+            setKind: bulkSetKind,
+            classLevel: bulkClassLevel,
             examId: bulkExamId,
             subject: bulkSubject || 'General',
             chapter: bulkChapter || 'General',
@@ -387,18 +428,18 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
       }
     });
     return { items };
-  }, [bulkText, bulkMode, bulkExamId, bulkSubject, bulkChapter, bulkYear, availableExams]);
+  }, [bulkText, bulkMode, bulkSetKind, bulkClassLevel, bulkExamId, bulkSubject, bulkChapter, bulkYear, availableExams]);
 
   const handleBulkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (parsedBulkPreview.items.length === 0) {
-      onToast(parsedBulkPreview.error || 'No valid PYQ rows parsed.', 'error');
+      onToast(parsedBulkPreview.error || 'No valid PYQ/DPP rows parsed.', 'error');
       return;
     }
     setUploadingBulk(true);
     try {
-      const count = await adminBulkUploadPyqs(parsedBulkPreview.items);
-      onToast(`Uploaded ${count} PYQ question${count === 1 ? '' : 's'} to Practice Bank`);
+      const count = await adminBulkUploadPyqs(parsedBulkPreview.items, pyqs);
+      onToast(`Uploaded ${count} ${bulkSetKind.toUpperCase()} question${count === 1 ? '' : 's'} with unique IDs`);
       setShowBulkModal(false);
       setBulkText('');
       await onRefresh();
@@ -431,14 +472,14 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs font-medium text-slate-500">Total PYQs</div>
+          <div className="text-xs font-medium text-slate-500">Total PYQ / DPP</div>
           <div className="text-2xl font-display font-bold text-slate-900 mt-1 tabular-nums">{pyqs.length}</div>
-          <div className="text-xs text-slate-500 mt-0.5">Live on Home &amp; Practice</div>
+          <div className="text-xs text-slate-500 mt-0.5">{pyqs.length - dppCount} PYQ · {dppCount} DPP live</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs font-medium text-slate-500">Chapters Covered</div>
           <div className="text-2xl font-display font-bold text-slate-900 mt-1 tabular-nums">{uniqueChaptersCount}</div>
-          <div className="text-xs text-slate-500 mt-0.5">Subject &amp; chapter organized</div>
+          <div className="text-xs text-slate-500 mt-0.5">Quiz Mode + Auto PDF</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs font-medium text-slate-500">Years Archived</div>
@@ -458,10 +499,19 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search question, chapter, shift..."
+              placeholder="Search ID, question, chapter..."
               className="w-full h-9 pl-9 pr-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-500"
             />
           </div>
+          <select
+            value={kindFilter}
+            onChange={e => setKindFilter(e.target.value as 'all' | 'pyq' | 'dpp')}
+            className="h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg font-medium"
+          >
+            <option value="all">All (PYQ + DPP)</option>
+            <option value="pyq">PYQ Only</option>
+            <option value="dpp">DPP Only</option>
+          </select>
           <select
             value={examFilter}
             onChange={e => setExamFilter(e.target.value)}
@@ -565,11 +615,25 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map(item => {
+                {filtered.map((item, idx) => {
                   const examLabel = EXAMS_LIST.find(e => e.id === item.examId)?.shortName || item.examId;
+                  const code = getQuestionDisplayCode(item, idx + 1);
+                  const isDpp = item.setKind === 'dpp';
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-5 max-w-md">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className="text-[10px] font-mono font-bold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+                            {code}
+                          </span>
+                          <span
+                            className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                              isDpp ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {isDpp ? 'DPP' : 'PYQ'}
+                          </span>
+                        </div>
                         <div className="text-xs font-medium text-slate-900 line-clamp-2">{item.questionText}</div>
                         <div className="text-[10px] text-slate-500 mt-0.5 font-mono flex flex-wrap items-center gap-x-1.5">
                           <span>Ans: {item.correctAnswerText} · {item.difficulty}</span>
@@ -584,6 +648,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                       <td className="py-3 px-4 text-xs">
                         <div className="font-semibold text-slate-800">{item.subject}</div>
                         <div className="text-[11px] text-slate-500">{item.chapter}</div>
+                        {item.classLevel && <div className="text-[10px] text-slate-400">{item.classLevel}</div>}
                       </td>
                       <td className="py-3 px-4 text-xs whitespace-nowrap">
                         <div className="font-semibold text-slate-800">{examLabel} · {item.year}</div>
@@ -642,13 +707,46 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               </button>
             </div>
             <form onSubmit={handleSave} className="p-6 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600">Unique Question ID:</span>
+                  <span className="font-mono text-xs font-bold text-slate-900 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                    {singleNextCode}
+                  </span>
+                </div>
+                <span className="text-[10px] text-slate-500">Auto-assigned (Exam-Subject-Class-SrNo)</span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Category</label>
+                  <select
+                    value={form.setKind}
+                    onChange={e => setForm({ ...form, setKind: e.target.value as 'pyq' | 'dpp' })}
+                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="pyq">PYQ</option>
+                    <option value="dpp">DPP</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Class</label>
+                  <select
+                    value={form.classLevel}
+                    onChange={e => setForm({ ...form, classLevel: e.target.value })}
+                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg bg-white"
+                  >
+                    {BATCH_CLASS_OPTIONS.map(cl => (
+                      <option key={cl} value={cl}>{cl}</option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Exam</label>
                   <select
                     value={form.examId}
                     onChange={e => setForm({ ...form, examId: e.target.value as ExamType })}
-                    className="w-full h-9 px-3 border border-slate-200 rounded-lg bg-white"
+                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg bg-white"
                   >
                     {availableExams.map(ex => (
                       <option key={ex.id} value={ex.id}>{ex.shortName}</option>
@@ -967,13 +1065,46 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               </button>
             </div>
             <form onSubmit={handleBulkSubmit} className="p-6 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200/70">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-indigo-900">Auto IDs start from:</span>
+                  <span className="font-mono text-xs font-bold text-indigo-800 bg-white border border-indigo-200 px-2 py-0.5 rounded">
+                    {bulkStartCode}
+                  </span>
+                </div>
+                <span className="text-[10px] text-indigo-700">Practice Mode PDF auto-generated with PrepVault watermark</span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Default Exam</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Category</label>
+                  <select
+                    value={bulkSetKind}
+                    onChange={e => setBulkSetKind(e.target.value as 'pyq' | 'dpp')}
+                    className="w-full h-9 px-2 border border-slate-200 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="pyq">PYQ</option>
+                    <option value="dpp">DPP</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Class</label>
+                  <select
+                    value={bulkClassLevel}
+                    onChange={e => setBulkClassLevel(e.target.value)}
+                    className="w-full h-9 px-2 border border-slate-200 rounded-lg bg-white"
+                  >
+                    {BATCH_CLASS_OPTIONS.map(cl => (
+                      <option key={cl} value={cl}>{cl}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Exam</label>
                   <select
                     value={bulkExamId}
                     onChange={e => setBulkExamId(e.target.value as ExamType)}
-                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg bg-white"
+                    className="w-full h-9 px-2 border border-slate-200 rounded-lg bg-white"
                   >
                     {availableExams.map(ex => (
                       <option key={ex.id} value={ex.id}>{ex.shortName}</option>
@@ -981,12 +1112,12 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Default Subject</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Subject</label>
                   <input
                     list="pyq-bulk-subjects"
                     value={bulkSubject}
                     onChange={e => setBulkSubject(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg"
+                    className="w-full h-9 px-2 border border-slate-200 rounded-lg"
                   />
                   <datalist id="pyq-bulk-subjects">
                     {subjectChoices.map(s => (
@@ -995,24 +1126,24 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                   </datalist>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Default Chapter</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Chapter / Set</label>
                   <input
                     type="text"
                     value={bulkChapter}
                     onChange={e => setBulkChapter(e.target.value)}
                     placeholder="e.g. Optics"
-                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg"
+                    className="w-full h-9 px-2 border border-slate-200 rounded-lg"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Default Year</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Year</label>
                   <input
                     type="number"
                     min={1990}
                     max={2035}
                     value={bulkYear}
                     onChange={e => setBulkYear(Number(e.target.value))}
-                    className="w-full h-9 px-2.5 border border-slate-200 rounded-lg font-mono"
+                    className="w-full h-9 px-2 border border-slate-200 rounded-lg font-mono"
                   />
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import { ExamType, ManagedCourse } from '../types';
+import { ExamType, ManagedCourse, PyqQuestion } from '../types';
 
 export const BATCH_CLASS_OPTIONS = [
   'Class 9',
@@ -144,6 +144,114 @@ export function getBatchDisplayCode(
     return course.batchCode.trim().toUpperCase();
   }
   return buildBatchCode(course.examId, course.classLevel, course.batchOrder || fallbackOrder);
+}
+
+const SUBJECT_CODE_MAP: Record<string, string> = {
+  physics: 'PHY',
+  chemistry: 'CHE',
+  mathematics: 'MAT',
+  maths: 'MAT',
+  math: 'MAT',
+  biology: 'BIO',
+  botany: 'BOT',
+  zoology: 'ZOO',
+  english: 'ENG',
+  reasoning: 'RSN',
+  'general awareness': 'GA',
+  'quantitative aptitude': 'QUA',
+  quant: 'QUA',
+  'general knowledge': 'GK',
+  'current affairs': 'CA',
+  history: 'HIS',
+  geography: 'GEO',
+  polity: 'POL',
+  economics: 'ECO',
+  computer: 'CMP',
+};
+
+export function getSubjectCodePrefix(subject?: string): string {
+  const key = (subject || 'General').trim().toLowerCase();
+  if (SUBJECT_CODE_MAP[key]) return SUBJECT_CODE_MAP[key];
+  for (const [k, v] of Object.entries(SUBJECT_CODE_MAP)) {
+    if (key.startsWith(k) || key.includes(k)) return v;
+  }
+  const cleaned = key.replace(/[^a-z0-9]/g, '').toUpperCase().slice(0, 3);
+  return cleaned || 'GEN';
+}
+
+/** Builds a unique human-readable Question ID, e.g. JEEM-PHY-12-001 */
+export function buildQuestionCode(
+  examId: ExamType,
+  subject: string | undefined,
+  classLevel: string | undefined,
+  orderNumber: number
+): string {
+  const examCode = getExamCodePrefix(examId);
+  const subjCode = getSubjectCodePrefix(subject);
+  const classCode = getClassCodePrefix(classLevel);
+  const safeOrder = Math.max(1, Math.min(99999, Math.round(Number(orderNumber) || 1)));
+  return `${examCode}-${subjCode}-${classCode}-${String(safeOrder).padStart(3, '0')}`;
+}
+
+/** Computes the next strictly unique Question ID & serial number for EXAM + SUBJECT + CLASS */
+export function computeNextQuestionCode(
+  examId: ExamType,
+  subject: string | undefined,
+  classLevel: string | undefined,
+  existingQuestions: Pick<PyqQuestion, 'examId' | 'subject' | 'classLevel' | 'questionCode' | 'questionOrder'>[]
+): { questionCode: string; questionOrder: number } {
+  const examCode = getExamCodePrefix(examId);
+  const subjCode = getSubjectCodePrefix(subject);
+  const classCode = getClassCodePrefix(classLevel);
+  const prefix = `${examCode}-${subjCode}-${classCode}-`;
+  const usedCodes = new Set<string>();
+  let maxOrder = 0;
+
+  existingQuestions.forEach(q => {
+    const code = (q.questionCode || '').trim().toUpperCase();
+    if (code) {
+      usedCodes.add(code);
+      if (code.startsWith(prefix)) {
+        const suffix = Number(code.slice(prefix.length));
+        if (Number.isFinite(suffix) && suffix > maxOrder) {
+          maxOrder = suffix;
+        }
+      }
+    }
+    if (
+      q.examId === examId &&
+      getSubjectCodePrefix(q.subject) === subjCode &&
+      getClassCodePrefix(q.classLevel) === classCode
+    ) {
+      if (typeof q.questionOrder === 'number' && q.questionOrder > maxOrder) {
+        maxOrder = q.questionOrder;
+      }
+    }
+  });
+
+  let nextOrder = maxOrder + 1;
+  let candidate = buildQuestionCode(examId, subject, classLevel, nextOrder);
+  while (usedCodes.has(candidate) && nextOrder < 99999) {
+    nextOrder += 1;
+    candidate = buildQuestionCode(examId, subject, classLevel, nextOrder);
+  }
+  return { questionCode: candidate, questionOrder: nextOrder };
+}
+
+/** Returns persisted questionCode or a clean deterministic fallback for legacy questions */
+export function getQuestionDisplayCode(
+  question: Pick<PyqQuestion, 'examId' | 'subject' | 'classLevel' | 'questionCode' | 'questionOrder'>,
+  fallbackOrder = 1
+): string {
+  if (question.questionCode && question.questionCode.trim()) {
+    return question.questionCode.trim().toUpperCase();
+  }
+  return buildQuestionCode(
+    question.examId,
+    question.subject,
+    question.classLevel || 'All',
+    question.questionOrder || fallbackOrder
+  );
 }
 
 /** Normalize phone number to E.164 format (+91XXXXXXXXXX etc.) */

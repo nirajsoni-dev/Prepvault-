@@ -682,10 +682,14 @@
     },
     "PyqQuestion": {
       "title": "PyqQuestion",
-      "description": "Previous Year Question organized by exam, subject, chapter, and year",
+      "description": "Previous Year Question or DPP question organized by exam, subject, class, chapter, and year with unique question ID",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionCode": { "type": "string", "maxLength": 40, "description": "Unique human-readable ID: EXAM-SUBJ-CLASS-SRNO" },
+        "setKind": { "type": "string", "enum": ["pyq", "dpp"] },
+        "classLevel": { "type": "string", "maxLength": 40 },
+        "questionOrder": { "type": "number" },
         "examId": { "type": "string", "enum": ["jee-main", "jee-advanced", "neet", "cuet", "ssc", "banking", "other"] },
         "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
         "chapter": { "type": "string", "minLength": 1, "maxLength": 120 },
