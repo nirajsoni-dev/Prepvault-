@@ -33,6 +33,7 @@ import {
 import { formatScheduledDate } from '../../utils/lectureVideo';
 import { LecturePlayerModal } from '../course/LecturePlayerModal';
 import { CourseSectionsPanel } from './CourseSectionsPanel';
+import { QuestionImagePicker } from './QuestionImagePicker';
 import {
   BookOpen,
   Edit2,
@@ -42,6 +43,7 @@ import {
   FolderOpen,
   FolderPlus,
   HelpCircle,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Lock,
@@ -130,6 +132,7 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
     orderIndex: 1,
     body: '',
     url: '',
+    imageUrl: '',
     durationLabel: '',
     resourceKind: 'pdf' as ResourceKind,
     optA: '',
@@ -413,6 +416,7 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
       orderIndex: chapterItems.length + 1,
       body: '',
       url: '',
+      imageUrl: '',
       durationLabel: '',
       resourceKind: 'pdf',
       optA: '',
@@ -442,6 +446,7 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
       orderIndex: item.orderIndex,
       body: item.body || '',
       url: item.url || '',
+      imageUrl: item.imageUrl || '',
       durationLabel: item.durationLabel || '',
       resourceKind: item.resourceKind || 'pdf',
       optA: getOpt('a'),
@@ -510,6 +515,7 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
           teacherName: activeItemTab === 'lecture' ? itemForm.teacherName : undefined,
           recordingUrl: activeItemTab === 'lecture' && itemForm.isLive ? itemForm.recordingUrl : undefined,
           url: activeItemTab === 'lecture' && itemForm.isLive && itemForm.broadcastMode === 'native' ? '' : itemForm.url,
+          imageUrl: activeItemTab === 'question' ? itemForm.imageUrl : undefined,
           isPublished: itemForm.isPublished,
           isFreePreview: itemForm.isFreePreview,
         },
@@ -1133,6 +1139,16 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
                               Answer: {(item.correctAnswerText || 'a').toUpperCase()}
                             </span>
                             <span>· +{item.marks ?? 4} / -{item.negativeMarks ?? 1}</span>
+                            {item.imageUrl && (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-700 font-semibold">
+                                · <ImageIcon className="w-3 h-3" /> Image
+                              </span>
+                            )}
+                            {item.url && (
+                              <span className="inline-flex items-center gap-0.5 text-indigo-700 font-semibold">
+                                · <Video className="w-3 h-3" /> Video
+                              </span>
+                            )}
                           </div>
                         )}
 
@@ -1528,6 +1544,11 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
 
               {activeItemTab === 'question' && (
                 <>
+                  <QuestionImagePicker
+                    value={itemForm.imageUrl}
+                    onChange={next => setItemForm(prev => ({ ...prev, imageUrl: next }))}
+                    compact
+                  />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">Option A</label>
@@ -1759,8 +1780,8 @@ export const CourseContentManager: React.FC<CourseContentManagerProps> = ({
 
               <p className="text-[11px] text-slate-500 font-mono leading-relaxed">
                 {bulkQMode === 'pipe'
-                  ? 'question | optA | optB | optC | optD | correct(a/b/c/d) | explanation | videoUrl(optional)'
-                  : '[{"questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://..."}]'}
+                  ? 'question | optA | optB | optC | optD | correct(a/b/c/d) | explanation | videoUrl(optional) | imageUrl(optional)'
+                  : '[{"questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://...","imageUrl":"https://..."}]'}
               </p>
 
               <textarea

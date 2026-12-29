@@ -12,6 +12,8 @@ import {
   uploadVideoSolutionFromFile,
 } from '../../firebase/videoSolutionService';
 import { VideoSolutionPlayer } from '../common/VideoSolutionPlayer';
+import { QuestionImagePicker } from './QuestionImagePicker';
+import { sanitizeQuestionImageUrl } from '../../utils/banners';
 import {
   BATCH_CLASS_OPTIONS,
   computeNextQuestionCode,
@@ -20,6 +22,7 @@ import {
 import {
   Archive,
   Edit2,
+  Image as ImageIcon,
   Loader2,
   Plus,
   Search,
@@ -69,6 +72,7 @@ const EMPTY_FORM = {
   optD: '',
   correctAnswerText: 'a',
   explanation: '',
+  imageUrl: '',
   videoSolutionUrl: '',
   isActive: true,
 };
@@ -223,6 +227,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
       optD: optMap.get('d') || '',
       correctAnswerText: item.correctAnswerText,
       explanation: item.explanation || '',
+      imageUrl: item.imageUrl || '',
       videoSolutionUrl: item.videoSolutionUrl || '',
       isActive: item.isActive !== false,
     });
@@ -301,6 +306,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
           options,
           correctAnswerText: form.correctAnswerText.trim(),
           explanation: form.explanation.trim(),
+          imageUrl: sanitizeQuestionImageUrl(form.imageUrl),
           videoSolutionUrl: sanitizeVideoSolutionUrl(cleanVideo),
           isActive: form.isActive,
         },
@@ -371,6 +377,9 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               options,
               correctAnswerText: String(row.correctAnswerText || row.correctAnswer || row.answer || '').trim(),
               explanation: String(row.explanation || '').trim(),
+              imageUrl: sanitizeQuestionImageUrl(
+                String(row.imageUrl || row.image || '').trim()
+              ),
               videoSolutionUrl: sanitizeVideoSolutionUrl(
                 String(row.videoSolutionUrl || row.videoUrl || '').trim()
               ),
@@ -393,7 +402,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
       const maybeYear = parseInt(parts[0], 10);
       const hasYear = Number.isFinite(maybeYear) && maybeYear >= 1990 && maybeYear <= 2035;
       if (hasYear && parts.length >= 8) {
-        const [, shift, questionText, a, b, c, d, correct, explanation = '', videoUrl = ''] = parts;
+        const [, shift, questionText, a, b, c, d, correct, explanation = '', videoUrl = '', imageUrl = ''] = parts;
         const options = [
           { id: 'a', text: a },
           { id: 'b', text: b },
@@ -415,12 +424,13 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
             options,
             correctAnswerText: options.length >= 2 ? correct.toLowerCase() : correct,
             explanation,
+            imageUrl: sanitizeQuestionImageUrl(imageUrl),
             videoSolutionUrl: sanitizeVideoSolutionUrl(videoUrl),
             isActive: true,
           });
         }
       } else if (parts.length >= 6) {
-        const [questionText, a, b, c, d, correct, explanation = '', videoUrl = ''] = parts;
+        const [questionText, a, b, c, d, correct, explanation = '', videoUrl = '', imageUrl = ''] = parts;
         const options = [
           { id: 'a', text: a },
           { id: 'b', text: b },
@@ -442,6 +452,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
             options,
             correctAnswerText: options.length >= 2 ? correct.toLowerCase() : correct,
             explanation,
+            imageUrl: sanitizeQuestionImageUrl(imageUrl),
             videoSolutionUrl: sanitizeVideoSolutionUrl(videoUrl),
             isActive: true,
           });
@@ -658,6 +669,11 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                         <div className="text-xs font-medium text-slate-900 line-clamp-2">{item.questionText}</div>
                         <div className="text-[10px] text-slate-500 mt-0.5 font-mono flex flex-wrap items-center gap-x-1.5">
                           <span>Ans: {item.correctAnswerText} · {item.difficulty}</span>
+                          {item.imageUrl && (
+                            <span className="text-emerald-700 font-semibold font-sans inline-flex items-center gap-0.5">
+                              · <ImageIcon className="w-2.5 h-2.5" /> Image
+                            </span>
+                          )}
                           {item.videoSolutionUrl && (
                             <span className="text-indigo-700 font-semibold font-sans inline-flex items-center gap-0.5">
                               · <Video className="w-2.5 h-2.5" /> Video Solution
@@ -952,6 +968,11 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
                 />
               </div>
 
+              <QuestionImagePicker
+                value={form.imageUrl}
+                onChange={next => setForm(prev => ({ ...prev, imageUrl: next }))}
+              />
+
               {/* Video Solution: Link OR Compact Clip Upload */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1193,11 +1214,11 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5 font-mono space-y-1 break-all">
                 {bulkMode === 'pipe' ? (
                   <>
-                    <div>With year: year|shift|question|A|B|C|D|correct|explanation|videoUrl</div>
-                    <div className="text-slate-500">Without year: question|A|B|C|D|correct|explanation|videoUrl</div>
+                    <div>With year: year|shift|question|A|B|C|D|correct|explanation|videoUrl|imageUrl</div>
+                    <div className="text-slate-500">Without year: question|A|B|C|D|correct|explanation|videoUrl|imageUrl</div>
                   </>
                 ) : (
-                  <div>{'[{"year":2024,"shift":"Shift 1","chapter":"Optics","questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://youtu.be/..."}]'}</div>
+                  <div>{'[{"year":2024,"shift":"Shift 1","chapter":"Optics","questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://youtu.be/...","imageUrl":"https://..."}]'}</div>
                 )}
               </div>
 

@@ -59,7 +59,7 @@ import {
 import { SAMPLE_TESTS, TOPICS_DATA, XP_LEVEL_TIERS } from '../data/mockData';
 import { EXAM_SCHEDULES } from '../data/examSchedules';
 import { toCourseSubjectId } from '../utils/courseMeta';
-import { sanitizeBannerValue } from '../utils/banners';
+import { sanitizeBannerValue, sanitizeQuestionImageUrl } from '../utils/banners';
 import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
 import {
   computeNextBatchCode,
@@ -1110,6 +1110,12 @@ export async function adminSaveCourseItem(
       payload.correctAnswerText = (input.correctAnswerText || 'a').trim().slice(0, 200);
       payload.marks = Math.max(0, Math.min(20, Number(input.marks ?? 4)));
       payload.negativeMarks = Math.max(0, Math.min(10, Number(input.negativeMarks ?? 1)));
+      const safeImg = sanitizeQuestionImageUrl(input.imageUrl);
+      if (safeImg) {
+        payload.imageUrl = safeImg;
+      } else if (existingId) {
+        payload.imageUrl = '';
+      }
     }
 
     if (existingId) {
@@ -1140,6 +1146,7 @@ export async function adminBulkUploadCourseQuestions(
     options?: { id: string; text: string }[];
     correctAnswerText: string;
     explanation?: string;
+    imageUrl?: string;
     videoSolutionUrl?: string;
     marks?: number;
     negativeMarks?: number;
@@ -1192,6 +1199,8 @@ export async function adminBulkUploadCourseQuestions(
         updatedAt: serverTimestamp(),
       };
       if (safeUrl) payload.url = safeUrl;
+      const safeImg = sanitizeQuestionImageUrl(row.imageUrl);
+      if (safeImg) payload.imageUrl = safeImg;
       batch.set(doc(db, 'courses', courseId, 'items', itemId), payload);
       count += 1;
     });
@@ -3833,6 +3842,7 @@ function sanitizePyqPayload(
     options: cleanOptions,
     correctAnswerText: (input.correctAnswerText || '').trim().slice(0, 200),
     explanation: (input.explanation || '').trim().slice(0, 2000),
+    imageUrl: sanitizeQuestionImageUrl(input.imageUrl),
     videoSolutionUrl: safeVideo,
     difficulty: (['Easy', 'Moderate', 'Hard'].includes(input.difficulty) ? input.difficulty : 'Moderate') as 'Easy' | 'Moderate' | 'Hard',
     isActive: input.isActive !== false,

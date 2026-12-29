@@ -4,6 +4,8 @@ import { PyqQuestion } from '../types';
 import { EXAMS_LIST } from '../data/mockData';
 import { getQuestionDisplayCode } from './identifiers';
 import { isUploadedVideoRef } from '../firebase/videoSolutionService';
+import { extractUploadedMediaId } from './banners';
+import { fetchUploadedMediaDataUrl } from '../firebase/mediaService';
 
 export interface GeneratedQuestionPdf {
   blob: Blob;
@@ -92,6 +94,69 @@ async function createVideoQrDataUrl(url: string): Promise<string | null> {
   }
 }
 
+interface PdfImageEntry {
+  dataUrl: string;
+  aspectRatio: number; // width / height
+}
+
+/** Resolves a question imageUrl (media://<id> or HTTP(S) URL) into a PNG data URL + aspect ratio for jsPDF */
+async function resolvePdfQuestionImage(rawUrl: string): Promise<PdfImageEntry | null> {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+
+  let src = trimmed;
+  const mediaId = extractUploadedMediaId(trimmed);
+  if (mediaId) {
+    const resolved = await fetchUploadedMediaDataUrl(mediaId);
+    if (!resolved) return null;
+    src = resolved;
+  } else if (!/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+
+  return new Promise(resolve => {
+    try {
+      const img = new Image();
+      if (!src.startsWith('data:')) {
+        img.crossOrigin = 'anonymous';
+      }
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (!w || !h) {
+            resolve(null);
+            return;
+          }
+          const canvas = document.createElement('canvas');
+          const maxSide = 900;
+          const scale = Math.min(1, maxSide / Math.max(w, h));
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve({
+            dataUrl: canvas.toDataURL('image/png'),
+            aspectRatio: w / h,
+          });
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = src;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 /** Sanitizes characters outside standard WinAnsi range so jsPDF Helvetica never garbles symbols */
 function cleanPdfText(input: string): string {
   return (input || '')
@@ -175,6 +240,19 @@ export async function generateQuestionPracticePdf(opts: QuestionPdfOptions): Pro
     uniqueUrls.map(async url => {
       const dataUrl = await createVideoQrDataUrl(url);
       if (dataUrl) qrMap.set(url, dataUrl);
+    })
+  );
+
+  // Preload question diagrams (supports media:// gallery uploads & CORS-enabled HTTPS images)
+  const uniqueImgUrls = Array.from(
+    new Set(opts.questions.map(q => (q.imageUrl || '').trim()).filter(Boolean))
+  ).slice(0, 80);
+
+  const imgMap = new Map<string, PdfImageEntry>();
+  await Promise.all(
+    uniqueImgUrls.map(async url => {
+      const entry = await resolvePdfQuestionImage(url);
+      if (entry) imgMap.set(url, entry);
     })
   );
 
@@ -342,7 +420,28 @@ export async function generateQuestionPracticePdf(opts: QuestionPdfOptions): Pro
       }
     }
 
-    const totalEstH = 4 + qLines.length * 4.25 + (hasExamTag ? 4.4 : 0) + optionsEstH + 4.5;
+    const rawImg = (q.imageUrl || '').trim();
+    const pdfImg = rawImg ? imgMap.get(rawImg) : undefined;
+    let imgDrawW = 0;
+    let imgDrawH = 0;
+    if (pdfImg) {
+      const maxImgW = textW - 2;
+      const maxImgH = 42;
+      imgDrawW = maxImgW;
+      imgDrawH = imgDrawW / pdfImg.aspectRatio;
+      if (imgDrawH > maxImgH) {
+        imgDrawH = maxImgH;
+        imgDrawW = imgDrawH * pdfImg.aspectRatio;
+      }
+    }
+
+    const totalEstH =
+      4 +
+      qLines.length * 4.25 +
+      (pdfImg ? imgDrawH + 3.5 : 0) +
+      (hasExamTag ? 4.4 : 0) +
+      optionsEstH +
+      4.5;
     ensureColumnSpace(Math.min(totalEstH, contentBottomY - colTopY - 2));
 
     const cx = activeColX();
@@ -365,6 +464,19 @@ export async function generateQuestionPracticePdf(opts: QuestionPdfOptions): Pro
       doc.text(line, activeColX() + labelW, curY);
       curY += 4.15;
     });
+
+    // Optional question diagram directly beneath question text
+    if (pdfImg && imgDrawW > 0 && imgDrawH > 0) {
+      if (curY + imgDrawH + 2.5 > contentBottomY) {
+        moveToNextColumnOrPage(15);
+      }
+      const ix = activeColX() + labelW;
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.2);
+      doc.rect(ix, curY, imgDrawW + 1, imgDrawH + 1);
+      doc.addImage(pdfImg.dataUrl, 'PNG', ix + 0.5, curY + 0.5, imgDrawW, imgDrawH, undefined, 'FAST');
+      curY += imgDrawH + 3.2;
+    }
 
     // Subtle Unique Question ID + right-aligned [Exam Shift] tag
     const metaRowNeeded = 4.2;

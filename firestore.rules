@@ -819,7 +819,7 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'id', 'courseId', 'chapterId', 'subject', 'itemType',
-               'title', 'orderIndex', 'body', 'url', 'durationLabel',
+               'title', 'orderIndex', 'body', 'url', 'imageUrl', 'durationLabel',
                'resourceKind', 'options', 'correctAnswerText',
                'marks', 'negativeMarks', 'isLive', 'liveStatus', 'broadcastMode',
                'scheduledAt', 'teacherName', 'recordingUrl',
@@ -834,6 +834,7 @@ service cloud.firestore {
              data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
              (!('body' in data) || isValidStringBounds(data.body, 0, 4000)) &&
              (!('url' in data) || isValidStringBounds(data.url, 0, 600)) &&
+             (!('imageUrl' in data) || isValidQuestionImageRef(data.imageUrl)) &&
              (!('durationLabel' in data) || isValidStringBounds(data.durationLabel, 0, 40)) &&
              (!('resourceKind' in data) || (data.resourceKind is string && data.resourceKind in ['pdf', 'slides', 'sheet', 'link', 'other'])) &&
              (!('options' in data) || isValidOptionsList(data.options)) &&
@@ -931,7 +932,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'id', 'courseId', 'itemId', 'questionCode', 'questionOrder',
                'questionText', 'questionType', 'options', 'correctAnswerText',
-               'explanation', 'videoSolutionUrl', 'difficulty', 'shift', 'year', 'updatedAt'
+               'explanation', 'imageUrl', 'videoSolutionUrl', 'difficulty', 'shift', 'year', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == questionId &&
              isValidId(data.courseId) && data.courseId == courseId &&
@@ -943,6 +944,7 @@ service cloud.firestore {
              (!('options' in data) || isValidOptionsList(data.options)) &&
              isValidStringBounds(data.correctAnswerText, 1, 200) &&
              isValidStringBounds(data.explanation, 0, 2000) &&
+             (!('imageUrl' in data) || isValidQuestionImageRef(data.imageUrl)) &&
              (!('videoSolutionUrl' in data) || isValidVideoSolutionRef(data.videoSolutionUrl)) &&
              isValidDifficulty(data.difficulty) &&
              (!('shift' in data) || isValidStringBounds(data.shift, 0, 60)) &&
@@ -1259,9 +1261,19 @@ service cloud.firestore {
              data.width is number && data.width >= 1 && data.width <= 2400 &&
              data.height is number && data.height >= 1 && data.height <= 2400 &&
              data.sizeBytes is number && data.sizeBytes >= 100 && data.sizeBytes <= 450000 &&
-             data.purpose is string && data.purpose in ['course', 'slider', 'blog', 'test', 'general'] &&
+             data.purpose is string && data.purpose in ['course', 'slider', 'blog', 'test', 'question', 'general'] &&
              isValidStringBounds(data.createdBy, 1, 128) &&
              data.createdAt is timestamp;
+    }
+
+    function isValidQuestionImageRef(val) {
+      return val is string &&
+             val.size() <= 500 &&
+             (
+               val.size() == 0 ||
+               val.matches('^https?://.+') ||
+               val.matches('^media://[a-zA-Z0-9_-]{4,128}$')
+             );
     }
 
     function isValidBlogUrl(url) {
@@ -1360,7 +1372,7 @@ service cloud.firestore {
                'id', 'questionCode', 'setKind', 'classLevel', 'questionOrder',
                'examId', 'subject', 'chapter', 'year', 'shift',
                'questionText', 'questionType', 'options', 'correctAnswerText',
-               'explanation', 'videoSolutionUrl', 'difficulty', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
+               'explanation', 'imageUrl', 'videoSolutionUrl', 'difficulty', 'isActive', 'createdBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.id) && data.id == pyqId &&
              (!('questionCode' in data) || isValidStringBounds(data.questionCode, 0, 40)) &&
@@ -1377,6 +1389,7 @@ service cloud.firestore {
              (!('options' in data) || isValidOptionsList(data.options)) &&
              isValidStringBounds(data.correctAnswerText, 1, 200) &&
              isValidStringBounds(data.explanation, 0, 2000) &&
+             (!('imageUrl' in data) || isValidQuestionImageRef(data.imageUrl)) &&
              (!('videoSolutionUrl' in data) || isValidVideoSolutionRef(data.videoSolutionUrl)) &&
              isValidDifficulty(data.difficulty) &&
              data.isActive is bool &&

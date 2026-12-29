@@ -1,4 +1,5 @@
 import { sanitizeVideoSolutionUrl } from '../firebase/videoSolutionService';
+import { sanitizeQuestionImageUrl } from './banners';
 
 export interface ParsedBulkQuestion {
   questionText: string;
@@ -6,6 +7,7 @@ export interface ParsedBulkQuestion {
   options: { id: string; text: string }[];
   correctAnswerText: string;
   explanation: string;
+  imageUrl: string;
   videoSolutionUrl: string;
   difficulty: 'Easy' | 'Moderate' | 'Hard';
   shift?: string;
@@ -68,6 +70,9 @@ export function parseBulkQuestionsInput(
               row.correctAnswerText || row.correctAnswer || row.answer || ''
             ).trim(),
             explanation: String(row.explanation || '').trim(),
+            imageUrl: sanitizeQuestionImageUrl(
+              String(row.imageUrl || row.image || '').trim()
+            ),
             videoSolutionUrl: sanitizeVideoSolutionUrl(
               String(row.videoSolutionUrl || row.videoUrl || '').trim()
             ),
@@ -94,7 +99,7 @@ export function parseBulkQuestionsInput(
     const maybeYear = parseInt(parts[0], 10);
     const hasYear = Number.isFinite(maybeYear) && maybeYear >= 1990 && maybeYear <= 2035;
     if (hasYear && parts.length >= 8) {
-      const [, shift, questionText, a, b, c, d, correct, explanation = '', videoUrl = ''] = parts;
+      const [, shift, questionText, a, b, c, d, correct, explanation = '', videoUrl = '', imageUrl = ''] = parts;
       const options = [
         { id: 'a', text: a },
         { id: 'b', text: b },
@@ -108,6 +113,7 @@ export function parseBulkQuestionsInput(
           options,
           correctAnswerText: options.length >= 2 ? correct.toLowerCase() : correct,
           explanation,
+          imageUrl: sanitizeQuestionImageUrl(imageUrl),
           videoSolutionUrl: sanitizeVideoSolutionUrl(videoUrl),
           difficulty: 'Moderate',
           shift: shift || undefined,
@@ -115,7 +121,7 @@ export function parseBulkQuestionsInput(
         });
       }
     } else if (parts.length >= 6) {
-      const [questionText, a, b, c, d, correct, explanation = '', videoUrl = ''] = parts;
+      const [questionText, a, b, c, d, correct, explanation = '', videoUrl = '', imageUrl = ''] = parts;
       const options = [
         { id: 'a', text: a },
         { id: 'b', text: b },
@@ -129,6 +135,7 @@ export function parseBulkQuestionsInput(
           options,
           correctAnswerText: options.length >= 2 ? correct.toLowerCase() : correct,
           explanation,
+          imageUrl: sanitizeQuestionImageUrl(imageUrl),
           videoSolutionUrl: sanitizeVideoSolutionUrl(videoUrl),
           difficulty: 'Moderate',
           year: defaultYear,

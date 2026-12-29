@@ -98,3 +98,10 @@ export function sanitizeBannerValue(raw?: string): string {
   return isSafeImageBannerUrl(trimmed) ? trimmed : '';
 }
 
+export function sanitizeQuestionImageUrl(raw?: string): string {
+  const trimmed = (raw || '').trim().slice(0, 500);
+  if (!trimmed) return '';
+  if (isUploadedMediaBanner(trimmed)) return trimmed;
+  return isSafeImageBannerUrl(trimmed) ? trimmed : '';
+}
+

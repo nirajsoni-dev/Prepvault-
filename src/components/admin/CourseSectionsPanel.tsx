@@ -26,6 +26,7 @@ import {
   adminToggleCourseSectionFolderFreePreview,
   adminToggleCourseSectionFreePreview,
   adminToggleCourseSectionItemFreePreview,
+  adminUpdateDppSheetQuestionImage,
   fetchDppSheetQuestions,
 } from '../../firebase/courseSectionService';
 import {
@@ -39,6 +40,7 @@ import {
 import { parseBulkQuestionsInput } from '../../utils/bulkQuestionParser';
 import { buildQuestionCode } from '../../utils/identifiers';
 import { EXAMS_LIST } from '../../data/mockData';
+import { QuestionImagePicker } from './QuestionImagePicker';
 import {
   ChevronRight,
   Edit2,
@@ -47,6 +49,7 @@ import {
   FileText,
   Folder,
   FolderPlus,
+  Image as ImageIcon,
   Link2,
   ListChecks,
   Loader2,
@@ -155,6 +158,9 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
   );
   const [dppSubject, setDppSubject] = useState('Physics');
   const [uploadingDppQs, setUploadingDppQs] = useState(false);
+  const [editingDppImgQ, setEditingDppImgQ] = useState<DppSheetQuestion | null>(null);
+  const [dppImgDraft, setDppImgDraft] = useState('');
+  const [savingDppImg, setSavingDppImg] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!course.id) return;
@@ -572,6 +578,28 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
       onToast('Question removed');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to remove question.', 'error');
+    }
+  };
+
+  const handleSaveDppQImage = async () => {
+    if (!dppModalItem || !editingDppImgQ) return;
+    setSavingDppImg(true);
+    try {
+      await adminUpdateDppSheetQuestionImage(
+        course.id,
+        dppModalItem.id,
+        editingDppImgQ.id,
+        dppImgDraft
+      );
+      setDppQuestions(prev =>
+        prev.map(row => (row.id === editingDppImgQ.id ? { ...row, imageUrl: dppImgDraft } : row))
+      );
+      setEditingDppImgQ(null);
+      onToast(dppImgDraft ? 'Question image saved' : 'Question image removed');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save question image.', 'error');
+    } finally {
+      setSavingDppImg(false);
     }
   };
 
@@ -1560,8 +1588,8 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
 
                 <p className="text-[11px] text-slate-500 font-mono leading-relaxed">
                   {dppBulkMode === 'pipe'
-                    ? 'question | optA | optB | optC | optD | correct(a/b/c/d) | explanation | videoUrl(optional)'
-                    : '[{"questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://..."}]'}
+                    ? 'question | optA | optB | optC | optD | correct(a/b/c/d) | explanation | videoUrl(optional) | imageUrl(optional)'
+                    : '[{"questionText":"...","options":["A","B","C","D"],"correctAnswerText":"a","explanation":"...","videoSolutionUrl":"https://...","imageUrl":"https://..."}]'}
                 </p>
 
                 <textarea
@@ -1634,6 +1662,12 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                             <span className="font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
                               Ans: {q.correctAnswerText.toUpperCase()}
                             </span>
+                            {q.imageUrl && (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-semibold">
+                                <ImageIcon className="w-2.5 h-2.5" />
+                                Image
+                              </span>
+                            )}
                             {q.videoSolutionUrl && (
                               <span className="inline-flex items-center gap-0.5 text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded font-semibold">
                                 <Video className="w-2.5 h-2.5" />
@@ -1643,18 +1677,83 @@ export const CourseSectionsPanel: React.FC<CourseSectionsPanelProps> = ({
                           </div>
                           <p className="text-xs text-slate-800 line-clamp-2">{q.questionText}</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteDppQ(q)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md cursor-pointer shrink-0"
-                          title="Delete question"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDppImgQ(q);
+                              setDppImgDraft(q.imageUrl || '');
+                            }}
+                            className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                              q.imageUrl
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-white border-slate-200 text-slate-600 hover:border-emerald-400 hover:text-emerald-700'
+                            }`}
+                            title={q.imageUrl ? 'Change or remove question image' : 'Add diagram/image to question'}
+                          >
+                            <ImageIcon className="w-3 h-3" />
+                            {q.imageUrl ? 'Edit Img' : 'Add Img'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteDppQ(q)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md cursor-pointer"
+                            title="Delete question"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Attach/Edit Image for a single DPP Sheet Question */}
+      {editingDppImgQ && dppModalItem && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/55 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h4 className="text-sm font-bold text-slate-900 truncate">
+                  Diagram for {editingDppImgQ.questionCode || 'Question'}
+                </h4>
+                <p className="text-[11px] text-slate-500 line-clamp-1">{editingDppImgQ.questionText}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDppImgQ(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <QuestionImagePicker
+                value={dppImgDraft}
+                onChange={setDppImgDraft}
+                label="Upload from Gallery or Paste URL"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingDppImgQ(null)}
+                  className="px-3.5 py-2 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={savingDppImg}
+                  onClick={handleSaveDppQImage}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg disabled:opacity-60 cursor-pointer"
+                >
+                  {savingDppImg ? 'Saving...' : 'Save Image'}
+                </button>
               </div>
             </div>
           </div>

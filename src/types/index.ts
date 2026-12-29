@@ -633,6 +633,7 @@ export interface DppSheetQuestion {
   options?: { id: string; text: string }[];
   correctAnswerText: string;
   explanation: string;
+  imageUrl?: string;
   videoSolutionUrl?: string;
   difficulty: 'Easy' | 'Moderate' | 'Hard';
   shift?: string;
@@ -673,6 +674,7 @@ export interface CourseItem {
   orderIndex: number;
   body?: string;
   url?: string;
+  imageUrl?: string;
   durationLabel?: string;
   resourceKind?: ResourceKind;
   options?: { id: string; text: string }[];
@@ -845,6 +847,7 @@ export interface PyqQuestion {
   options?: { id: string; text: string }[];
   correctAnswerText: string;
   explanation: string;
+  imageUrl?: string;
   videoSolutionUrl?: string;
   difficulty: 'Easy' | 'Moderate' | 'Hard';
   isActive: boolean;

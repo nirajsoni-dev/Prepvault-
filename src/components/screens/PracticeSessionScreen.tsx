@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { VideoSolutionPlayer } from '../common/VideoSolutionPlayer';
+import { BannerImage } from '../common/BannerImage';
 import { getQuestionDisplayCode } from '../../utils/identifiers';
 import {
   ArrowLeft,
@@ -9,8 +10,10 @@ import {
   FileText,
   Flame,
   PlayCircle,
+  X,
   XCircle,
   Zap,
+  ZoomIn,
 } from 'lucide-react';
 
 const PRACTICE_MAX_XP = 40;
@@ -24,6 +27,7 @@ interface SessionQuestion {
   options: { id: string; text: string }[];
   correctAnswer: string;
   explanation: string;
+  imageUrl?: string;
   videoSolutionUrl?: string;
   metaBadge?: string;
 }
@@ -46,6 +50,7 @@ export const PracticeSessionScreen: React.FC = () => {
   const [isAnswerChecked, setIsAnswerChecked] = useState(false);
   const [solutionTab, setSolutionTab] = useState<'text' | 'video'>('text');
   const [streak, setStreak] = useState(0);
+  const [zoomedImageSrc, setZoomedImageSrc] = useState<string | null>(null);
 
   const isPyqMode = Boolean(activePracticePyqs && activePracticePyqs.questions.length > 0);
 
@@ -64,6 +69,7 @@ export const PracticeSessionScreen: React.FC = () => {
         correctAnswer: (pq.correctAnswerText || '').trim(),
         explanation:
           pq.explanation?.trim() || 'No detailed text explanation provided for this question yet.',
+        imageUrl: (pq.imageUrl || '').trim(),
         videoSolutionUrl: (pq.videoSolutionUrl || '').trim(),
         metaBadge: [pq.year, pq.shift, pq.chapter].filter(Boolean).join(' · '),
       }));
@@ -235,11 +241,29 @@ export const PracticeSessionScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Question Text */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+        {/* Question Text & Optional Diagram */}
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
           <p className="text-sm font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
             {q.question}
           </p>
+          {q.imageUrl && (
+            <button
+              type="button"
+              onClick={() => setZoomedImageSrc(q.imageUrl || null)}
+              className="group relative w-full rounded-xl border border-slate-200 bg-white p-2 flex items-center justify-center overflow-hidden cursor-zoom-in"
+              title="Tap to zoom diagram"
+            >
+              <BannerImage
+                src={q.imageUrl}
+                alt={`Diagram for Question ${currentIdx + 1}`}
+                className="max-h-56 w-auto object-contain rounded"
+              />
+              <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-slate-900/75 text-white text-[10px] font-semibold inline-flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                <ZoomIn className="w-3 h-3" />
+                Zoom
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Options or Numerical Input */}
@@ -428,6 +452,33 @@ export const PracticeSessionScreen: React.FC = () => {
           </button>
         )}
       </div>
+
+      {/* Fullscreen Diagram Zoom Lightbox */}
+      {zoomedImageSrc && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4"
+          onClick={() => setZoomedImageSrc(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomedImageSrc(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            aria-label="Close diagram zoom"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div
+            className="bg-white rounded-2xl p-3 max-w-full max-h-[85vh] overflow-auto"
+            onClick={e => e.stopPropagation()}
+          >
+            <BannerImage
+              src={zoomedImageSrc}
+              alt="Question diagram enlarged"
+              className="max-w-full max-h-[80vh] object-contain mx-auto"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

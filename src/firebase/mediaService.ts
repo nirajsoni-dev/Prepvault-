@@ -3,7 +3,7 @@ import { auth, db, handleFirestoreError, OperationType } from './config';
 import { MEDIA_PREFIX } from '../utils/banners';
 import { sanitizeId, writeAuditLog } from './adminService';
 
-export type MediaPurpose = 'course' | 'slider' | 'blog' | 'test' | 'general';
+export type MediaPurpose = 'course' | 'slider' | 'blog' | 'test' | 'question' | 'general';
 
 const MAX_RAW_FILE_BYTES = 15 * 1024 * 1024; // 15 MB raw input limit
 const TARGET_MAX_BINARY_BYTES = 320 * 1024; // ~320 KB compressed binary limit
@@ -144,8 +144,8 @@ async function compressGalleryImage(file: File, purpose: MediaPurpose): Promise<
     const targetH = Math.max(80, Math.round(naturalH * ratio));
     canvas.width = targetW;
     canvas.height = targetH;
-    // White background so transparent PNGs stay clean when saved as JPEG/WebP
-    ctx.fillStyle = '#0f172a';
+    // White background for question diagrams so transparent PNGs stay readable; dark slate for banners
+    ctx.fillStyle = purpose === 'question' ? '#ffffff' : '#0f172a';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
 

@@ -61,10 +61,8 @@ import {
   Lock,
   Play,
   Radio,
-  RotateCcw,
   Users,
   Video,
-  XCircle,
   Zap,
 } from 'lucide-react';
 
@@ -123,9 +121,6 @@ export const CourseDetailScreen: React.FC = () => {
   const [showCheckout, setShowCheckout] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
 
-  // Interactive chapter practice state
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
-  const [checkedQuestions, setCheckedQuestions] = useState<Record<string, boolean>>({});
   const [dppPdfPayload, setDppPdfPayload] = useState<QuestionPdfOptions | null>(null);
 
   // Firestore course content state
@@ -234,8 +229,6 @@ export const CourseDetailScreen: React.FC = () => {
     setSelectedChapter(null);
     setActiveCustomFolderId('');
     setActivePlayerLectureId(null);
-    setSelectedAnswers({});
-    setCheckedQuestions({});
   }, [activeCourseId]);
 
   const toggleWatchedLecture = (lectureId: string) => {
@@ -332,6 +325,7 @@ export const CourseDetailScreen: React.FC = () => {
         options: hasMcqOptions ? q.options : [],
         correctAnswerText: (q.correctAnswerText || 'a').trim(),
         explanation: (q.body || '').trim(),
+        imageUrl: (q.imageUrl || '').trim() || undefined,
         videoSolutionUrl: (q.url || '').trim() || undefined,
         difficulty: 'Moderate',
         isActive: true,
@@ -352,19 +346,10 @@ export const CourseDetailScreen: React.FC = () => {
     [items, selectedChapter]
   );
 
-  const practiceStats = useMemo(() => {
-    let checked = 0;
-    let correct = 0;
-    chapterQuestions.forEach(q => {
-      if (checkedQuestions[q.id]) {
-        checked += 1;
-        if ((selectedAnswers[q.id] || '').toLowerCase() === (q.correctAnswerText || 'a').toLowerCase()) {
-          correct += 1;
-        }
-      }
-    });
-    return { checked, correct, total: chapterQuestions.length };
-  }, [chapterQuestions, checkedQuestions, selectedAnswers]);
+  const chapterImagesCount = useMemo(
+    () => chapterQuestions.filter(q => Boolean(q.imageUrl && q.imageUrl.trim())).length,
+    [chapterQuestions]
+  );
 
   const liveAndUpcomingLectures = useMemo(() => {
     return items
@@ -437,8 +422,6 @@ export const CourseDetailScreen: React.FC = () => {
   const openChapter = (ch: CourseChapter) => {
     setSelectedChapter(ch);
     setActivePlayerLectureId(null);
-    setSelectedAnswers({});
-    setCheckedQuestions({});
     // Pick the first tab that has content
     const hasLec = items.some(i => i.chapterId === ch.id && i.itemType === 'lecture');
     const hasNote = items.some(i => i.chapterId === ch.id && i.itemType === 'note');
@@ -1448,183 +1431,62 @@ export const CourseDetailScreen: React.FC = () => {
                     )}
                   </div>
                 ) : (
-                  <>
-                    {/* Dual Mode Header: Quiz Mode + Auto-Generated Watermarked PDF Practice Mode */}
-                    <div className="bg-white border border-slate-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
-                            DPP
+                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
+                          DPP
+                        </span>
+                        <span className="text-sm font-bold text-slate-900 tabular-nums">
+                          {chapterQuestions.length} {chapterQuestions.length === 1 ? 'Question' : 'Questions'}
+                        </span>
+                        {chapterImagesCount > 0 && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200 tabular-nums">
+                            {chapterImagesCount} {chapterImagesCount === 1 ? 'Diagram' : 'Diagrams'}
                           </span>
-                          <span className="text-xs font-bold text-slate-900 tabular-nums">
-                            {chapterQuestions.length} {chapterQuestions.length === 1 ? 'Question' : 'Questions'}
-                          </span>
-                          <span className="text-[11px] text-slate-400">·</span>
-                          <span className="text-xs font-medium text-slate-600 tabular-nums">
-                            Checked: {practiceStats.checked}/{practiceStats.total} · Correct: {practiceStats.correct}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500">
-                          Unique Question IDs + Auto PDF with PrepVault watermark, Answer Key &amp; Video Solutions
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            startPyqPracticeSession({
-                              title: `${course.title} · ${selectedChapter.title} (DPP)`,
-                              subject: selectedChapter.subject,
-                              chapter: selectedChapter.title,
-                              questions: chapterDppQuestions,
-                              returnScreen: 'course_detail',
-                            })
-                          }
-                          className="px-3.5 py-2 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-                        >
-                          <Play className="w-3 h-3 fill-current" />
-                          Quiz Mode
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDppPdfPayload({
-                              title: `${selectedChapter.title} (${course.title})`,
-                              subject: selectedChapter.subject,
-                              chapter: selectedChapter.title,
-                              year: new Date().getFullYear(),
-                              setKind: 'dpp',
-                              questions: chapterDppQuestions,
-                            })
-                          }
-                          className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 hover:border-emerald-600 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          Practice Mode
-                        </button>
-                        {practiceStats.checked > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedAnswers({});
-                              setCheckedQuestions({});
-                            }}
-                            className="px-2.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
-                            title="Reset inline answers"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            Reset
-                          </button>
                         )}
                       </div>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        Start <strong>Quiz Mode</strong> for interactive practice with instant text &amp; video solutions, or open <strong>Practice Mode</strong> for the auto-generated 2-column PDF with Answer Key &amp; QR codes.
+                      </p>
                     </div>
 
-                    {chapterQuestions.map((q, idx) => {
-                      const picked = selectedAnswers[q.id];
-                      const isChecked = Boolean(checkedQuestions[q.id]);
-                      const correctId = (q.correctAnswerText || 'a').toLowerCase();
-                      const isRight = isChecked && (picked || '').toLowerCase() === correctId;
-                      const qCode = chapterDppQuestions[idx]?.questionCode;
-
-                      return (
-                        <div key={q.id} className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-3.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              {qCode && (
-                                <span className="font-mono text-[10px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
-                                  {qCode}
-                                </span>
-                              )}
-                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
-                                DPP
-                              </span>
-                            </div>
-                            <span className="text-[11px] font-mono text-slate-500 shrink-0 tabular-nums">
-                              +{q.marks ?? 4} / -{q.negativeMarks ?? 1}
-                            </span>
-                          </div>
-                          <p className="text-sm font-semibold text-slate-900 leading-relaxed">
-                            <span className="font-mono text-slate-400 mr-2">Q{idx + 1}.</span>
-                            {q.title}
-                          </p>
-
-                          <div className="space-y-2">
-                            {(q.options || []).map(opt => {
-                              const optId = opt.id.toLowerCase();
-                              const isPicked = picked === optId;
-                              const isCorrectOpt = optId === correctId;
-
-                              let cls = 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800';
-                              if (isChecked) {
-                                if (isCorrectOpt) {
-                                  cls = 'border-emerald-500 bg-emerald-50 text-emerald-950';
-                                } else if (isPicked && !isCorrectOpt) {
-                                  cls = 'border-rose-400 bg-rose-50 text-rose-950';
-                                } else {
-                                  cls = 'border-slate-200 bg-slate-50 text-slate-500';
-                                }
-                              } else if (isPicked) {
-                                cls = 'border-slate-900 bg-slate-900 text-white';
-                              }
-
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  disabled={isChecked}
-                                  onClick={() => setSelectedAnswers(prev => ({ ...prev, [q.id]: optId }))}
-                                  className={`w-full px-3.5 py-2.5 rounded-xl border text-left text-xs font-medium flex items-center gap-2.5 transition-colors cursor-pointer disabled:cursor-default ${cls}`}
-                                >
-                                  <span className="font-mono font-bold uppercase shrink-0">{opt.id}.</span>
-                                  <span className="flex-1">{opt.text}</span>
-                                  {isChecked && isCorrectOpt && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-                                  {isChecked && isPicked && !isCorrectOpt && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {!isChecked ? (
-                            <button
-                              type="button"
-                              disabled={!picked}
-                              onClick={() => setCheckedQuestions(prev => ({ ...prev, [q.id]: true }))}
-                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
-                            >
-                              Check Answer
-                            </button>
-                          ) : (
-                            <div
-                              className={`rounded-xl p-3 text-xs space-y-2 ${
-                                isRight ? 'bg-emerald-50 text-emerald-950' : 'bg-rose-50 text-rose-950'
-                              }`}
-                            >
-                              <div className="font-bold">
-                                {isRight
-                                  ? 'Correct answer!'
-                                  : `Incorrect · Correct option is ${correctId.toUpperCase()}`}
-                              </div>
-                              {q.body && <p className="text-slate-700 leading-relaxed">{q.body}</p>}
-                              {q.url && isSafeHttpUrl(q.url) && (
-                                <div className="pt-1">
-                                  <div className="text-[11px] font-bold text-indigo-800 inline-flex items-center gap-1 mb-1.5">
-                                    <Video className="w-3.5 h-3.5" />
-                                    Video Solution
-                                  </div>
-                                  <VideoSolutionPlayer
-                                    src={q.url}
-                                    title={`Q${idx + 1} Video Solution`}
-                                    compact
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startPyqPracticeSession({
+                            title: `${course.title} · ${selectedChapter.title} (DPP)`,
+                            subject: selectedChapter.subject,
+                            chapter: selectedChapter.title,
+                            questions: chapterDppQuestions,
+                            returnScreen: 'course_detail',
+                          })
+                        }
+                        className="px-4 py-2.5 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        Quiz Mode
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDppPdfPayload({
+                            title: `${selectedChapter.title} (${course.title})`,
+                            subject: selectedChapter.subject,
+                            chapter: selectedChapter.title,
+                            year: new Date().getFullYear(),
+                            setKind: 'dpp',
+                            questions: chapterDppQuestions,
+                          })
+                        }
+                        className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        Practice Mode (PDF)
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -2140,6 +2002,7 @@ export const CourseDetailScreen: React.FC = () => {
                                     options: q.options || [],
                                     correctAnswerText: q.correctAnswerText,
                                     explanation: q.explanation || '',
+                                    imageUrl: q.imageUrl || '',
                                     videoSolutionUrl: q.videoSolutionUrl || '',
                                     isActive: true,
                                     createdBy: '',
@@ -2204,6 +2067,7 @@ export const CourseDetailScreen: React.FC = () => {
                                     options: q.options || [],
                                     correctAnswerText: q.correctAnswerText,
                                     explanation: q.explanation || '',
+                                    imageUrl: q.imageUrl || '',
                                     videoSolutionUrl: q.videoSolutionUrl || '',
                                     isActive: true,
                                     createdBy: '',

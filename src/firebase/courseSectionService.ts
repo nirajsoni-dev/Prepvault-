@@ -24,6 +24,7 @@ import {
   ExamType,
 } from '../types';
 import { isSafeHttpUrl, sanitizeId, writeAuditLog } from './adminService';
+import { sanitizeQuestionImageUrl } from '../utils/banners';
 import { buildQuestionCode } from '../utils/identifiers';
 
 const VALID_ICON_KEYS: CourseSectionIconKey[] = [
@@ -606,6 +607,7 @@ function mapDppQuestionDoc(
       : [],
     correctAnswerText: String(data.correctAnswerText || 'a'),
     explanation: typeof data.explanation === 'string' ? data.explanation : '',
+    imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : '',
     videoSolutionUrl: typeof data.videoSolutionUrl === 'string' ? data.videoSolutionUrl : '',
     difficulty,
     shift: typeof data.shift === 'string' ? data.shift : undefined,
@@ -638,6 +640,7 @@ export interface DppBulkQuestionInput {
   options?: { id: string; text: string }[];
   correctAnswerText: string;
   explanation?: string;
+  imageUrl?: string;
   videoSolutionUrl?: string;
   difficulty?: 'Easy' | 'Moderate' | 'Hard';
   shift?: string;
@@ -693,6 +696,7 @@ export async function adminBulkUploadDppSheetQuestions(
         options: cleanOpts,
         correctAnswerText: row.correctAnswerText.trim().slice(0, 200),
         explanation: (row.explanation || '').trim().slice(0, 2000),
+        imageUrl: sanitizeQuestionImageUrl(row.imageUrl),
         videoSolutionUrl: safeVideo,
         difficulty:
           row.difficulty === 'Easy' || row.difficulty === 'Hard' ? row.difficulty : 'Moderate',
@@ -755,3 +759,21 @@ export async function adminClearDppSheetQuestions(
   );
 }
 
+export async function adminUpdateDppSheetQuestionImage(
+  courseId: string,
+  itemId: string,
+  questionId: string,
+  imageUrl: string
+): Promise<void> {
+  const path = `courses/${courseId}/sectionItems/${itemId}/questions/${questionId}`;
+  const safeImg = sanitizeQuestionImageUrl(imageUrl);
+  try {
+    await updateDoc(doc(db, path), {
+      imageUrl: safeImg,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
