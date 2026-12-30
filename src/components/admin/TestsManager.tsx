@@ -7,7 +7,7 @@ import {
   TestTabItemConfig,
   TestTabsConfig,
 } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
+import { useApp } from '../../context/AppContext';
 import {
   adminCreateTest,
   adminDeleteTest,
@@ -116,11 +116,12 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
   onToast,
   onConfirm,
 }) => {
+  const { availableExams: catalogExams } = useApp();
   const availableExams = useMemo(
     () => (allowedExamIds && allowedExamIds.length > 0
-      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
-      : EXAMS_LIST),
-    [allowedExamIds]
+      ? catalogExams.filter(ex => allowedExamIds.includes(ex.id))
+      : catalogExams),
+    [allowedExamIds, catalogExams]
   );
   const [search, setSearch] = useState('');
   const [examFilter, setExamFilter] = useState('all');
@@ -794,7 +795,7 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
                   const examLabel =
                     subj.examId === 'all'
                       ? 'All'
-                      : EXAMS_LIST.find(e => e.id === subj.examId)?.shortName || subj.examId;
+                      : catalogExams.find(e => e.id === subj.examId)?.shortName || subj.examId;
                   return (
                     <div
                       key={subj.id}
@@ -875,7 +876,7 @@ export const TestsManager: React.FC<TestsManagerProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map(t => {
-                  const examLabel = EXAMS_LIST.find(e => e.id === t.examId)?.shortName || t.examId;
+                  const examLabel = catalogExams.find(e => e.id === t.examId)?.shortName || t.examId;
                   return (
                     <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-5">

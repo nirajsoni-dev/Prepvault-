@@ -1,4 +1,4 @@
-import { ExamType, ManagedCourse, PyqQuestion } from '../types';
+import { BuiltinExamType, ExamType, ManagedCourse, PyqQuestion } from '../types';
 
 export const BATCH_CLASS_OPTIONS = [
   'Class 9',
@@ -22,7 +22,7 @@ export const STUDENT_CLASS_OPTIONS = [
   'Graduate',
 ] as const;
 
-const EXAM_CODE_MAP: Record<ExamType, string> = {
+const EXAM_CODE_MAP: Record<BuiltinExamType, string> = {
   'jee-main': 'JEEM',
   'jee-advanced': 'JEEA',
   neet: 'NEET',
@@ -81,7 +81,13 @@ export function generateStaffCode(category: 'teacher' | 'staff'): string {
 }
 
 export function getExamCodePrefix(examId: ExamType): string {
-  return EXAM_CODE_MAP[examId] || 'GEN';
+  if (examId in EXAM_CODE_MAP) return EXAM_CODE_MAP[examId as BuiltinExamType];
+  const cleaned = String(examId || '')
+    .replace(/^exm[_-]/i, '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 6);
+  return cleaned || 'GEN';
 }
 
 export function getClassCodePrefix(classLevel?: string): string {

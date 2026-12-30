@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
 import {
   BatchXpConfig,
   BatchXpMember,
@@ -43,6 +42,7 @@ export const StreakRewardsModal: React.FC<StreakRewardsModalProps> = ({ onClose 
     selectedExam,
     dailyChallenges,
     xpLevels,
+    availableExams,
     courses,
     enrollments,
     getUserLevelInfo,
@@ -65,7 +65,7 @@ export const StreakRewardsModal: React.FC<StreakRewardsModalProps> = ({ onClose 
   const currentXp = currentUser?.xp ?? 0;
   const streakFreezes = currentUser?.streakFreezes ?? 0;
 
-  const examMeta = EXAMS_LIST.find(e => e.id === selectedExam);
+  const examMeta = availableExams.find(e => e.id === selectedExam);
   const effectiveLevels = useMemo(
     () => getEffectiveExamLevels(xpLevels, selectedExam),
     [xpLevels, selectedExam]

@@ -18,16 +18,9 @@ import { sanitizeId, writeAuditLog } from './adminService';
 
 export const MAX_ACTIVE_HOME_BANNERS = 6;
 
-const VALID_EXAMS: Array<ExamType | 'all'> = [
-  'all',
-  'jee-main',
-  'jee-advanced',
-  'neet',
-  'cuet',
-  'ssc',
-  'banking',
-  'other',
-];
+function isValidBannerExam(val: unknown): val is ExamType | 'all' {
+  return typeof val === 'string' && (val === 'all' || /^[a-z0-9][a-z0-9_-]{1,39}$/.test(val));
+}
 
 function formatTs(val: unknown): string | null {
   if (!val) return null;
@@ -41,9 +34,7 @@ function normalizeBannerDoc(id: string, data: Record<string, unknown>): HomeBann
   const linkType: BannerLinkType =
     linkRaw === 'course' || linkRaw === 'blog' ? linkRaw : 'none';
   const examRaw = typeof data.targetExam === 'string' ? data.targetExam : 'all';
-  const targetExam: ExamType | 'all' = VALID_EXAMS.includes(examRaw as ExamType | 'all')
-    ? (examRaw as ExamType | 'all')
-    : 'all';
+  const targetExam: ExamType | 'all' = isValidBannerExam(examRaw) ? examRaw : 'all';
 
   return {
     id,
@@ -157,7 +148,7 @@ export async function adminSaveHomeBanner(
     throw new Error(`Please select a ${linkType === 'course' ? 'course' : 'blog post'} to link.`);
   }
 
-  const targetExam: ExamType | 'all' = VALID_EXAMS.includes(input.targetExam)
+  const targetExam: ExamType | 'all' = isValidBannerExam(input.targetExam)
     ? input.targetExam
     : 'all';
 

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
 import {
   BatchXpConfig,
   BatchXpMember,
@@ -36,6 +35,7 @@ export const LeaderboardScreen: React.FC = () => {
     setCurrentScreen,
     currentUser,
     selectedExam,
+    availableExams,
     xpLevels,
     courses,
     enrollments,
@@ -47,7 +47,7 @@ export const LeaderboardScreen: React.FC = () => {
   const [examRows, setExamRows] = useState<LeaderboardEntry[]>([]);
   const [examLoading, setExamLoading] = useState(true);
 
-  const examMeta = EXAMS_LIST.find(e => e.id === selectedExam);
+  const examMeta = availableExams.find(e => e.id === selectedExam);
   const effectiveLevels = useMemo(
     () => getEffectiveExamLevels(xpLevels, selectedExam),
     [xpLevels, selectedExam]

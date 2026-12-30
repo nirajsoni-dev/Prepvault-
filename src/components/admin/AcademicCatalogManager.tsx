@@ -161,8 +161,7 @@ export const AcademicCatalogManager: React.FC<AcademicCatalogManagerProps> = ({
   return (
     <div className="space-y-6">
       <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-600">
-        Apni zarurat ke hisaab se custom <strong>Classes</strong> (jaise Class 6, 7, 9, 10, 11, 12, Dropper) aur{' '}
-        <strong>Exam Categories</strong> (jaise JEE, NEET, Boards, Olympiad, NDA) yahan se add ya manage karein. Jo bhi class aap add karenge woh turant Batch &amp; PYQ/DPP dropdowns mein dikhegi.
+        Yahan se aap <strong>Target Exams</strong> (right side — jaise NDA, Boards, Olympiad) add kar sakte hain jo seedhe students ke <strong>Target Exam</strong> popup, Signup, Home, Batches, Tests, PYQs, Banners, Blogs aur Leaderboard mein dikhengi. Left side par custom <strong>Classes</strong> (jaise Class 6, 9, 10) hain jo Batch aur PYQ dropdowns aur auto-PDF IDs mein use hoti hain.
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

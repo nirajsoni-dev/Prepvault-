@@ -26,16 +26,9 @@ export const BLOG_CATEGORIES: BlogCategory[] = [
   'General',
 ];
 
-const VALID_EXAMS: Array<ExamType | 'all'> = [
-  'all',
-  'jee-main',
-  'jee-advanced',
-  'neet',
-  'cuet',
-  'ssc',
-  'banking',
-  'other',
-];
+function isValidBlogExam(val: unknown): val is ExamType | 'all' {
+  return typeof val === 'string' && (val === 'all' || /^[a-z0-9][a-z0-9_-]{1,39}$/.test(val));
+}
 
 function formatTs(val: unknown): string | null {
   if (!val) return null;
@@ -89,9 +82,7 @@ function normalizeBlogDoc(id: string, data: Record<string, unknown>): BlogPost {
     ? (categoryRaw as BlogCategory)
     : 'General';
   const examRaw = typeof data.targetExam === 'string' ? data.targetExam : 'all';
-  const targetExam: ExamType | 'all' = VALID_EXAMS.includes(examRaw as ExamType | 'all')
-    ? (examRaw as ExamType | 'all')
-    : 'all';
+  const targetExam: ExamType | 'all' = isValidBlogExam(examRaw) ? examRaw : 'all';
 
   return {
     id,
@@ -233,7 +224,7 @@ export async function adminSaveBlogPost(
   const category: BlogCategory = BLOG_CATEGORIES.includes(input.category)
     ? input.category
     : 'General';
-  const targetExam: ExamType | 'all' = VALID_EXAMS.includes(input.targetExam)
+  const targetExam: ExamType | 'all' = isValidBlogExam(input.targetExam)
     ? input.targetExam
     : 'all';
 

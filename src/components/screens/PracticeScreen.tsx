@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
 import { PyqQuestion, SubjectType } from '../../types';
 import { QuestionPdfModal } from '../common/QuestionPdfModal';
 import { QuestionPdfOptions } from '../../utils/questionPdfGenerator';
@@ -21,6 +20,7 @@ import {
 export const PracticeScreen: React.FC = () => {
   const {
     selectedExam,
+    availableExams,
     startPracticeTopic,
     topics,
     pyqs,
@@ -30,7 +30,7 @@ export const PracticeScreen: React.FC = () => {
     startPyqPracticeSession,
   } = useApp();
 
-  const currentExam = EXAMS_LIST.find(e => e.id === selectedExam) || EXAMS_LIST[0];
+  const currentExam = availableExams.find(e => e.id === selectedExam) || availableExams[0];
   const availableSubjects = currentExam.subjects;
 
   const [mode, setMode] = useState<'topics' | 'pyq'>('topics');

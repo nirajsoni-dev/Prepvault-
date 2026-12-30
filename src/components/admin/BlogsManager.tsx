@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { BlogCategory, BlogPost, ExamType } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
+import { useApp } from '../../context/AppContext';
 import { auth } from '../../firebase/config';
 import {
   adminDeleteBlogPost,
@@ -90,12 +90,13 @@ export const BlogsManager: React.FC<BlogsManagerProps> = ({
   onToast,
   onConfirm,
 }) => {
+  const { availableExams: catalogExams } = useApp();
   const availableExams = useMemo(
     () =>
       allowedExamIds && allowedExamIds.length > 0
-        ? EXAMS_LIST.filter(e => allowedExamIds.includes(e.id))
-        : EXAMS_LIST,
-    [allowedExamIds]
+        ? catalogExams.filter(e => allowedExamIds.includes(e.id))
+        : catalogExams,
+    [allowedExamIds, catalogExams]
   );
   const defaultExam: ExamType | 'all' = allowAllTarget
     ? 'all'
@@ -442,7 +443,7 @@ export const BlogsManager: React.FC<BlogsManagerProps> = ({
               const examLabel =
                 post.targetExam === 'all'
                   ? 'All Exams'
-                  : EXAMS_LIST.find(e => e.id === post.targetExam)?.shortName || post.targetExam;
+                  : catalogExams.find(e => e.id === post.targetExam)?.shortName || post.targetExam;
               return (
                 <div
                   key={post.id}

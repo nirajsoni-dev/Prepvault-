@@ -11,8 +11,61 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './config';
-import { CustomClassLevel, CustomExamCategory } from '../types';
+import { CustomClassLevel, CustomExamCategory, ExamInfo } from '../types';
+import { EXAMS_LIST } from '../data/mockData';
 import { sanitizeId, writeAuditLog } from './adminService';
+
+const CUSTOM_EXAM_COLORS = ['#0EA5E9', '#8B5CF6', '#EC4899', '#F59E0B', '#14B8A6', '#6366F1', '#EF4444'];
+
+export function isValidExamSlug(val: unknown): val is string {
+  return typeof val === 'string' && /^[a-z0-9][a-z0-9_-]{1,39}$/.test(val.trim());
+}
+
+export function customExamCategoryToExamInfo(cat: CustomExamCategory, index = 0): ExamInfo {
+  return {
+    id: cat.id,
+    name: cat.name,
+    shortName: cat.shortName || cat.name,
+    tagline: `Custom Target Exam · ${cat.code}`,
+    subjects: ['physics', 'chemistry', 'mathematics', 'biology', 'english', 'reasoning'],
+    color: CUSTOM_EXAM_COLORS[index % CUSTOM_EXAM_COLORS.length],
+  };
+}
+
+/** Merges built-in Target Exams with active admin-added custom exam categories (deduped by id) */
+export function mergeExamsList(customCategories: CustomExamCategory[] = []): ExamInfo[] {
+  const seen = new Set<string>(EXAMS_LIST.map(e => e.id));
+  const extras: ExamInfo[] = [];
+  customCategories
+    .filter(c => c.isActive !== false && isValidExamSlug(c.id))
+    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
+    .forEach((cat, idx) => {
+      if (!seen.has(cat.id)) {
+        seen.add(cat.id);
+        extras.push(customExamCategoryToExamInfo(cat, idx));
+      }
+    });
+  return [...EXAMS_LIST, ...extras];
+}
+
+export function resolveExamInfo(examId: string, allExams: ExamInfo[] = EXAMS_LIST): ExamInfo {
+  const found = allExams.find(e => e.id === examId);
+  if (found) return found;
+  const fallback = EXAMS_LIST.find(e => e.id === examId);
+  if (fallback) return fallback;
+  const cleanLabel = String(examId || 'Exam')
+    .replace(/^exm[_-]/i, '')
+    .replace(/[-_]+/g, ' ')
+    .toUpperCase();
+  return {
+    id: examId || 'other',
+    name: cleanLabel,
+    shortName: cleanLabel.slice(0, 14),
+    tagline: 'Custom Target Exam',
+    subjects: ['physics', 'chemistry', 'mathematics', 'biology', 'english', 'reasoning'],
+    color: '#64748B',
+  };
+}
 
 function toIso(val: unknown): string | null {
   if (!val) return null;

@@ -3,14 +3,16 @@
  * Designed for modularity and future backend database connection
  */
 
-export type ExamType = 
-  | 'jee-main' 
-  | 'jee-advanced' 
-  | 'neet' 
-  | 'cuet' 
-  | 'ssc' 
-  | 'banking' 
+export type BuiltinExamType =
+  | 'jee-main'
+  | 'jee-advanced'
+  | 'neet'
+  | 'cuet'
+  | 'ssc'
+  | 'banking'
   | 'other';
+
+export type ExamType = BuiltinExamType | (string & {});
 
 export interface ExamInfo {
   id: ExamType;

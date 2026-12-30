@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { BlogCategory, BlogPost } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
 import {
   BLOG_CATEGORIES,
   fetchBlogPostById,
@@ -22,6 +21,7 @@ export const BlogScreen: React.FC = () => {
     setCurrentScreen,
     activeBlogPostId,
     setActiveBlogPostId,
+    availableExams,
   } = useApp();
 
   const [posts, setPosts] = useState<BlogPost[]>([]);
@@ -385,7 +385,7 @@ export const BlogScreen: React.FC = () => {
                   const leadExam =
                     leadPost.targetExam === 'all'
                       ? 'All Exams'
-                      : EXAMS_LIST.find(e => e.id === leadPost.targetExam)?.shortName || leadPost.targetExam;
+                      : availableExams.find(e => e.id === leadPost.targetExam)?.shortName || leadPost.targetExam;
                   return (
                     <button
                       type="button"
@@ -455,7 +455,7 @@ export const BlogScreen: React.FC = () => {
                       const examLabel =
                         post.targetExam === 'all'
                           ? 'All Exams'
-                          : EXAMS_LIST.find(e => e.id === post.targetExam)?.shortName || post.targetExam;
+                          : availableExams.find(e => e.id === post.targetExam)?.shortName || post.targetExam;
                       return (
                         <button
                           key={post.id}

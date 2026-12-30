@@ -331,13 +331,13 @@ service cloud.firestore {
     }
 
     function isValidExamId(val) {
-      return val is string && val in ['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'];
+      return val is string && val.matches('^[a-z0-9][a-z0-9_-]{1,39}$');
     }
 
     function isValidAssignedExams(items) {
       return items is list &&
-             items.size() <= 7 &&
-             items.hasOnly(['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other']);
+             items.size() <= 15 &&
+             (items.size() == 0 || isValidExamId(items[0]));
     }
 
     function isValidSubject(val) {
@@ -351,7 +351,7 @@ service cloud.firestore {
     function isValidExamIdsList(items) {
       return items is list &&
              items.size() >= 1 &&
-             items.size() <= 7 &&
+             items.size() <= 15 &&
              isValidExamId(items[0]);
     }
 
@@ -718,7 +718,7 @@ service cloud.firestore {
              isValidId(data.id) && data.id == announcementId &&
              isValidStringBounds(data.title, 2, 120) &&
              isValidStringBounds(data.message, 2, 400) &&
-             data.targetExam is string && data.targetExam in ['all', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'] &&
+              data.targetExam is string && (data.targetExam == 'all' || isValidExamId(data.targetExam)) &&
              data.priority is string && data.priority in ['info', 'important', 'urgent'] &&
              data.isActive is bool &&
              isValidStringBounds(data.createdBy, 1, 128) &&
@@ -1112,7 +1112,7 @@ service cloud.firestore {
              data.minXp is number && data.minXp >= 0 && data.minXp <= 10000000 &&
              data.maxXp is number && data.maxXp > data.minXp && data.maxXp <= 10000000 &&
              (!('maintainXp' in data) || (data.maintainXp is number && data.maintainXp >= 0 && data.maintainXp <= 10000000)) &&
-             (!('examId' in data) || (data.examId is string && data.examId in ['global', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'])) &&
+             (!('examId' in data) || (data.examId is string && (data.examId == 'global' || isValidExamId(data.examId)))) &&
              isValidStringBounds(data.badge, 1, 16) &&
              data.isActive is bool &&
              data.updatedAt is timestamp;
@@ -1237,7 +1237,7 @@ service cloud.firestore {
              data.linkTargetId is string && data.linkTargetId.size() <= 128 &&
              (data.linkType == 'none' ? data.linkTargetId.size() == 0 : isValidId(data.linkTargetId)) &&
              (!('linkTargetTitle' in data) || isValidStringBounds(data.linkTargetTitle, 0, 140)) &&
-             data.targetExam is string && data.targetExam in ['all', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'] &&
+             data.targetExam is string && (data.targetExam == 'all' || isValidExamId(data.targetExam)) &&
              data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 60 &&
              data.isActive is bool &&
              isValidStringBounds(data.createdBy, 1, 128) &&
@@ -1299,7 +1299,7 @@ service cloud.firestore {
              isValidStringBounds(data.title, 4, 140) &&
              isValidStringBounds(data.subtitle, 0, 240) &&
              data.category is string && data.category in ['Exam Updates', 'Study Strategy', 'Notifications', 'Guides', 'Results', 'General'] &&
-             data.targetExam is string && data.targetExam in ['all', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'] &&
+             data.targetExam is string && (data.targetExam == 'all' || isValidExamId(data.targetExam)) &&
              isValidStringBounds(data.coverBanner, 0, 500) &&
              isValidStringBounds(data.authorName, 2, 80) &&
              data.readMinutes is number && data.readMinutes >= 1 && data.readMinutes <= 60 &&
@@ -1328,7 +1328,7 @@ service cloud.firestore {
              isValidId(data.id) && data.id == subjectId &&
              isValidStringBounds(data.name, 1, 60) &&
              data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$') &&
-             data.examId is string && data.examId in ['all', 'jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'] &&
+             data.examId is string && (data.examId == 'all' || isValidExamId(data.examId)) &&
              isValidStringBounds(data.icon, 0, 16) &&
              data.order is number && data.order >= 0 && data.order <= 500 &&
              data.isActive is bool &&

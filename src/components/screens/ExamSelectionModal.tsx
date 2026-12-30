@@ -1,6 +1,5 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
 import { ExamType } from '../../types';
 import { Check, X, ArrowRight } from 'lucide-react';
 
@@ -9,7 +8,7 @@ interface ExamSelectionModalProps {
 }
 
 export const ExamSelectionModal: React.FC<ExamSelectionModalProps> = ({ onClose }) => {
-  const { selectedExam, setSelectedExam, setCurrentScreen } = useApp();
+  const { selectedExam, setSelectedExam, setCurrentScreen, availableExams } = useApp();
 
   const handleSelectExam = (examId: ExamType) => {
     setSelectedExam(examId);
@@ -40,7 +39,7 @@ export const ExamSelectionModal: React.FC<ExamSelectionModalProps> = ({ onClose 
 
       {/* Exam Cards Grid */}
       <div className="py-4 space-y-3 flex-1">
-        {EXAMS_LIST.map((exam) => {
+        {availableExams.map((exam) => {
           const isSelected = selectedExam === exam.id;
           return (
             <div

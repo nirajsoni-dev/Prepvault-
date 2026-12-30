@@ -1,7 +1,6 @@
 import React, { ReactNode } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MainTab } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
 import { Logo } from '../common/Logo';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../../firebase/adminService';
 import {
@@ -34,6 +33,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     openBlog,
     currentUser,
     selectedExam,
+    availableExams,
     isAdmin,
   } = useApp();
 
@@ -52,7 +52,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     { id: 'profile', label: 'Profile', icon: UserIcon },
   ];
 
-  const activeExam = EXAMS_LIST.find(e => e.id === selectedExam) || EXAMS_LIST[0];
+  const activeExam = availableExams.find(e => e.id === selectedExam) || availableExams[0];
   const canOpenAdmin =
     isAdmin || currentUser?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
 

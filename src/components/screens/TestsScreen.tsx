@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
 import { TestTabId } from '../../types';
 import { courseMatchesExam } from '../../utils/courseMeta';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
@@ -24,6 +23,7 @@ const UNCATEGORIZED_SUBJECT_KEY = '__uncategorized__';
 export const TestsScreen: React.FC = () => {
   const {
     selectedExam,
+    availableExams,
     startTest,
     getFilteredTests,
     courses,
@@ -40,7 +40,7 @@ export const TestsScreen: React.FC = () => {
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [showExamModal, setShowExamModal] = useState(false);
 
-  const activeExam = EXAMS_LIST.find(e => e.id === selectedExam) || EXAMS_LIST[0];
+  const activeExam = availableExams.find(e => e.id === selectedExam) || availableExams[0];
   const examCourses = courses.filter(c => courseMatchesExam(c, selectedExam) || selectedExam === 'other');
   const selectedCourse = examCourses.find(c => c.id === selectedCourseId) || null;
   const testsList = getFilteredTests(activeFilter);

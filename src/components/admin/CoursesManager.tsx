@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { CourseTeacher, CourseType, CustomClassLevel, ExamType, ManagedCourse, ManagedTest, StaffMember } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
+import { useApp } from '../../context/AppContext';
 import {
   adminDeleteCourse,
   adminSaveCourse,
@@ -141,11 +141,12 @@ export const CoursesManager: React.FC<CoursesManagerProps> = ({
     }
     return out;
   }, [customClasses]);
+  const { availableExams: catalogExams } = useApp();
   const availableExams = useMemo(
     () => (allowedExamIds && allowedExamIds.length > 0
-      ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
-      : EXAMS_LIST),
-    [allowedExamIds]
+      ? catalogExams.filter(ex => allowedExamIds.includes(ex.id))
+      : catalogExams),
+    [allowedExamIds, catalogExams]
   );
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');

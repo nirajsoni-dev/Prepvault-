@@ -33,12 +33,12 @@ export const SchedulesManager: React.FC<SchedulesManagerProps> = ({
   const mergedRows = scopedExams.map(ex => {
     const cloud = schedules.find(s => s.examId === ex.id);
     if (cloud) return { ...cloud, source: 'Firestore' as const };
-    const local = EXAM_SCHEDULES[ex.id];
+    const local = EXAM_SCHEDULES[ex.id as keyof typeof EXAM_SCHEDULES] || EXAM_SCHEDULES.other;
     const primary = local.sessions.find(s => s.isPrimary) || local.sessions[0];
     const secondary = local.sessions.find(s => s.id !== primary?.id);
     return {
       examId: ex.id,
-      examFullName: local.examFullName,
+      examFullName: local === EXAM_SCHEDULES.other && ex.id !== 'other' ? ex.name : local.examFullName,
       conductingBody: local.conductingBody,
       prepCycleStartDate: local.prepCycleStartDate,
       recommendedDailyQuestions: local.recommendedDailyQuestions,

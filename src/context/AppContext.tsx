@@ -1,7 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { 
   User, 
+  ExamInfo,
   ExamType, 
+  CustomExamCategory,
   AppScreen, 
   MainTab, 
   Test, 
@@ -90,6 +92,7 @@ import {
 } from '../firebase/adminService';
 import { fetchPublishedBlogPosts } from '../firebase/blogService';
 import { fetchActiveHomeBanners } from '../firebase/bannerService';
+import { fetchCustomExamCategories, mergeExamsList } from '../firebase/academicCatalogService';
 import { DEFAULT_TEST_TABS_CONFIG } from '../utils/testTabs';
 import {
   generateAdminUserCode,
@@ -189,6 +192,8 @@ interface AppContextType {
   currentScreen: AppScreen;
   activeTab: MainTab;
   selectedExam: ExamType;
+  availableExams: ExamInfo[];
+  customExamCategories: CustomExamCategory[];
   tests: Test[];
   attempts: Record<string, TestAttempt>;
   results: TestResult[];
@@ -424,6 +429,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [activePracticeTopic, setActivePracticeTopic] = useState<Topic | null>(null);
   const [testSubjects, setTestSubjects] = useState<ManagedSubject[]>([]);
   const [testTabsConfig, setTestTabsConfig] = useState<TestTabsConfig>(DEFAULT_TEST_TABS_CONFIG);
+  const [customExamCategories, setCustomExamCategories] = useState<CustomExamCategory[]>([]);
+  const availableExams = React.useMemo(
+    () => mergeExamsList(customExamCategories),
+    [customExamCategories]
+  );
   const [pyqs, setPyqs] = useState<PyqQuestion[]>([]);
   const [practicePyqFilter, setPracticePyqFilter] = useState<{
     mode?: 'topics' | 'pyq';
@@ -512,17 +522,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         cloudAnnouncements,
         cloudTestTabs,
         cloudHomeBanners,
+        cloudExamCategories,
       ] = await Promise.all([
         fetchPublishedCourses(50),
         fetchActiveExamSchedules(),
         fetchActiveAnnouncements(10),
         fetchTestTabsConfig(),
         fetchActiveHomeBanners(24),
+        fetchCustomExamCategories(100),
       ]);
 
       setCourses(cloudCourses);
       setTestTabsConfig(cloudTestTabs);
       setHomeBanners(cloudHomeBanners);
+      setCustomExamCategories(cloudExamCategories);
       if (cloudSchedules.length > 0) {
         const schedMap: Record<string, ManagedExamSchedule> = {};
         cloudSchedules.forEach(s => {
@@ -2126,6 +2139,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         topics,
         testSubjects,
         testTabsConfig,
+        availableExams,
+        customExamCategories,
         pyqs,
         practicePyqFilter,
         setPracticePyqFilter,

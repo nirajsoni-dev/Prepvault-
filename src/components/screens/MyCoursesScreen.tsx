@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
 import { ExamType, ManagedCourse } from '../../types';
 import { courseMatchesExam, formatCourseExamsLabel } from '../../utils/courseMeta';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
@@ -33,7 +32,7 @@ function getDiscountPct(course: ManagedCourse): number {
 }
 
 export const MyCoursesScreen: React.FC = () => {
-  const { courses, enrollments, tests, enrollInCourse, openCourseDetail } = useApp();
+  const { courses, enrollments, tests, enrollInCourse, openCourseDetail, availableExams } = useApp();
   const [segment, setSegment] = useState<'my' | 'all'>('all');
   const [examFilter, setExamFilter] = useState<'all' | ExamType>('all');
   const [checkoutCourse, setCheckoutCourse] = useState<ManagedCourse | null>(null);
@@ -188,7 +187,7 @@ export const MyCoursesScreen: React.FC = () => {
         >
           All Exams
         </button>
-        {EXAMS_LIST.map(ex => (
+        {availableExams.map(ex => (
           <button
             key={ex.id}
             type="button"

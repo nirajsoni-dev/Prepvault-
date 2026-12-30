@@ -1,4 +1,4 @@
-import { ExamType } from '../types';
+import { BuiltinExamType, ExamType } from '../types';
 
 export interface ExamSession {
   id: string;
@@ -26,7 +26,7 @@ export interface ExamScheduleConfig {
   milestones: ExamMilestone[];
 }
 
-export const EXAM_SCHEDULES: Record<ExamType, ExamScheduleConfig> = {
+export const EXAM_SCHEDULES: Record<BuiltinExamType, ExamScheduleConfig> = {
   'jee-main': {
     examId: 'jee-main',
     examFullName: 'JEE Main 2027 (Joint Entrance Examination)',

@@ -125,7 +125,7 @@ const NAV_GROUPS: {
       { id: 'questions', label: 'Question Bank', icon: ListChecks },
       { id: 'topics', label: 'Practice Topics', icon: BookOpen },
       { id: 'pyqs', label: 'PYQ Bank', icon: Archive },
-      { id: 'catalog', label: 'Classes & Exams', icon: Layers },
+      { id: 'catalog', label: 'Target Exams & Classes', icon: Layers },
     ],
   },
   {
@@ -839,7 +839,10 @@ export const AdminPanel: React.FC = () => {
                 customClasses={customClasses}
                 customExamCategories={customExamCategories}
                 isReadOnly={!roleDef.canEditContent}
-                onRefresh={loadAllData}
+                onRefresh={async () => {
+                  await loadAllData();
+                  await refreshCloudCatalog();
+                }}
                 onToast={showToast}
                 onConfirm={setConfirmState}
               />

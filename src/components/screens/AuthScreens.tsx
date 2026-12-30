@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Logo } from '../common/Logo';
-import { EXAMS_LIST } from '../../data/mockData';
 import { ExamType } from '../../types';
 import { STUDENT_CLASS_OPTIONS, isValidPhoneE164, normalizePhoneE164 } from '../../utils/identifiers';
 import authStudyEditorial from '../../assets/images/auth_study_editorial.jpg';
@@ -43,6 +42,7 @@ export const AuthScreens: React.FC = () => {
     clearAuthError,
     isSyncingWithFirebase,
     firebaseAuthError,
+    availableExams,
   } = useApp();
 
   const [loginTab, setLoginTab] = useState<LoginMethodTab>('password');
@@ -777,7 +777,7 @@ export const AuthScreens: React.FC = () => {
                         onChange={e => setTargetExam(e.target.value as ExamType)}
                         className="w-full pl-9 pr-2 py-2.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:border-emerald-500 focus:outline-none"
                       >
-                        {EXAMS_LIST.map(exam => (
+                        {availableExams.map(exam => (
                           <option key={exam.id} value={exam.id}>
                             {exam.name}
                           </option>

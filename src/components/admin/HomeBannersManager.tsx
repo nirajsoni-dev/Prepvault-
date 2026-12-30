@@ -6,7 +6,7 @@ import {
   HomeBanner,
   ManagedCourse,
 } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
+import { useApp } from '../../context/AppContext';
 import {
   adminDeleteHomeBanner,
   adminSaveHomeBanner,
@@ -90,12 +90,13 @@ export const HomeBannersManager: React.FC<HomeBannersManagerProps> = ({
   onToast,
   onConfirm,
 }) => {
+  const { availableExams: catalogExams } = useApp();
   const availableExams = useMemo(
     () =>
       allowedExamIds && allowedExamIds.length > 0
-        ? EXAMS_LIST.filter(e => allowedExamIds.includes(e.id))
-        : EXAMS_LIST,
-    [allowedExamIds]
+        ? catalogExams.filter(e => allowedExamIds.includes(e.id))
+        : catalogExams,
+    [allowedExamIds, catalogExams]
   );
   const defaultExam: ExamType | 'all' = allowAllTarget
     ? 'all'
@@ -400,7 +401,7 @@ export const HomeBannersManager: React.FC<HomeBannersManagerProps> = ({
             const examLabel =
               banner.targetExam === 'all'
                 ? 'All Exams'
-                : EXAMS_LIST.find(e => e.id === banner.targetExam)?.shortName || banner.targetExam;
+                : catalogExams.find(e => e.id === banner.targetExam)?.shortName || banner.targetExam;
             const liveTargetTitle =
               resolveLinkTargetTitle(banner.linkType, banner.linkTargetId) ||
               banner.linkTargetTitle ||

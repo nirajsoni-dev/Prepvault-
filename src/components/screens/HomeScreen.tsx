@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Logo } from '../common/Logo';
-import { EXAMS_LIST } from '../../data/mockData';
 import { BatchNotice, SubjectType, Test } from '../../types';
 import { fetchBatchNotices } from '../../firebase/adminService';
 import { formatBlogDate } from '../../firebase/blogService';
@@ -40,6 +39,7 @@ export const HomeScreen: React.FC = () => {
   const {
     currentUser,
     selectedExam,
+    availableExams,
     startTest,
     resumeTest,
     getLastUnfinishedTest,
@@ -110,7 +110,7 @@ export const HomeScreen: React.FC = () => {
   const [showStreakModal, setShowStreakModal] = useState(false);
   const [showRewardsModal, setShowRewardsModal] = useState(false);
 
-  const activeExamInfo = EXAMS_LIST.find(e => e.id === selectedExam) || EXAMS_LIST[0];
+  const activeExamInfo = availableExams.find(e => e.id === selectedExam) || availableExams[0];
   const unfinishedTest = getLastUnfinishedTest();
   const recommendedTests = getRecommendedTests();
   const latestTests = getLatestTests();
@@ -300,7 +300,7 @@ export const HomeScreen: React.FC = () => {
             <div className="flex items-center gap-2 text-xs font-semibold">
               <span className="truncate">{ann.title}</span>
               <span className="font-normal text-slate-500 shrink-0">
-                · {ann.targetExam === 'all' ? 'All Students' : EXAMS_LIST.find(e => e.id === ann.targetExam)?.shortName || ann.targetExam}
+                · {ann.targetExam === 'all' ? 'All Students' : availableExams.find(e => e.id === ann.targetExam)?.shortName || ann.targetExam}
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">{ann.message}</p>

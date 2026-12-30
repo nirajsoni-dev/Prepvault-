@@ -33,7 +33,7 @@ export const ExamCountdownTimer: React.FC = () => {
   const [simulatedDaysOffset, setSimulatedDaysOffset] = useState<number | null>(null);
 
   const currentSchedule = useMemo(() => {
-    const base = EXAM_SCHEDULES[selectedExam] || EXAM_SCHEDULES['jee-main'];
+    const base = EXAM_SCHEDULES[selectedExam as keyof typeof EXAM_SCHEDULES] || EXAM_SCHEDULES['other'];
     const cloud = cloudExamSchedules?.[selectedExam];
     if (!cloud) return base;
     const sessions: ExamSession[] = [

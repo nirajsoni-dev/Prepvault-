@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { EXAMS_LIST } from '../../data/mockData';
 import {
   User as UserIcon,
   GraduationCap,
@@ -22,6 +21,7 @@ export const ProfileScreen: React.FC = () => {
   const {
     currentUser,
     selectedExam,
+    availableExams,
     logout,
     updateProfile,
     isFirebaseConnected,
@@ -52,7 +52,7 @@ export const ProfileScreen: React.FC = () => {
   const [testAlerts, setTestAlerts] = useState(true);
   const [performanceTips, setPerformanceTips] = useState(false);
 
-  const activeExam = EXAMS_LIST.find(e => e.id === selectedExam) || EXAMS_LIST[0];
+  const activeExam = availableExams.find(e => e.id === selectedExam) || availableExams[0];
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();

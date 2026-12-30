@@ -67,7 +67,7 @@ export const ADMIN_TAB_OPTIONS: { id: AdminTab; label: string; hint: string }[] 
   { id: 'banners', label: 'Home Banners', hint: 'Front slider banners (1-6) with links' },
   { id: 'blogs', label: 'Blog Posts', hint: 'Uniform informational blog articles' },
   { id: 'xp_levels', label: 'XP Hub Levels', hint: 'Exam ladders, leaderboards & leagues' },
-  { id: 'catalog', label: 'Classes & Exams', hint: 'Add custom classes & exam categories' },
+  { id: 'catalog', label: 'Target Exams & Classes', hint: 'Add custom Target Exam categories & classes' },
   { id: 'access', label: 'Team, Roles & Logs', hint: 'Teachers, staff, custom roles & audit log' },
 ];
 

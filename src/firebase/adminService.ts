@@ -702,14 +702,15 @@ export async function adminSaveCourse(
       : 0;
     const enrollmentsEnabled = input.enrollmentsEnabled !== false;
 
-    const validExams: ExamType[] = ['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'];
+    const isValidExamSlugLocal = (v: unknown): v is ExamType =>
+      typeof v === 'string' && /^[a-z0-9][a-z0-9_-]{1,39}$/.test(v);
     const rawExamIds = Array.isArray(input.examIds) && input.examIds.length > 0
       ? input.examIds
       : [input.examId];
     const safeExamIds = Array.from(
-      new Set(rawExamIds.filter((ex): ex is ExamType => validExams.includes(ex)))
-    ).slice(0, 7);
-    const primaryExamId: ExamType = safeExamIds[0] || input.examId || 'jee-main';
+      new Set(rawExamIds.filter(isValidExamSlugLocal))
+    ).slice(0, 15);
+    const primaryExamId: ExamType = safeExamIds[0] || (isValidExamSlugLocal(input.examId) ? input.examId : 'jee-main');
     const finalExamIds: ExamType[] = safeExamIds.length > 0 ? safeExamIds : [primaryExamId];
 
     const classLevel = (input.classLevel || 'All').trim().slice(0, 40) || 'All';
@@ -2452,10 +2453,11 @@ export async function adminSaveStaffMember(
     throw new Error('Please enter a valid 10-digit mobile number (or E.164 format with country code).');
   }
 
-  const validExams: ExamType[] = ['jee-main', 'jee-advanced', 'neet', 'cuet', 'ssc', 'banking', 'other'];
+  const isValidExamSlugLocal = (v: unknown): v is ExamType =>
+    typeof v === 'string' && /^[a-z0-9][a-z0-9_-]{1,39}$/.test(v);
   const cleanExams = Array.from(
-    new Set((input.assignedExams || []).filter((ex): ex is ExamType => validExams.includes(ex)))
-  ).slice(0, 7);
+    new Set((input.assignedExams || []).filter(isValidExamSlugLocal))
+  ).slice(0, 15);
   const cleanSubjects = Array.from(
     new Set((input.subjects || []).map(s => s.trim().slice(0, 40)).filter(Boolean))
   ).slice(0, 10);
@@ -2608,7 +2610,7 @@ export async function adminSeedStarterTopics(): Promise<number> {
 
 export async function adminSeedExamSchedules(): Promise<number> {
   const batch = writeBatch(db);
-  const keys = Object.keys(EXAM_SCHEDULES) as ExamType[];
+  const keys = Object.keys(EXAM_SCHEDULES) as (keyof typeof EXAM_SCHEDULES)[];
   keys.forEach(examId => {
     const cfg = EXAM_SCHEDULES[examId];
     const primary = cfg.sessions.find(s => s.isPrimary) || cfg.sessions[0];

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BlogPost } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
+import { useApp } from '../../context/AppContext';
 import { getBannerPreset, isSafeImageBannerUrl } from '../../utils/banners';
 import { BannerImage } from '../common/BannerImage';
 import { formatBlogDate, isSafeHttpUrl } from '../../firebase/blogService';
@@ -88,11 +88,12 @@ export const BlogArticleTemplate: React.FC<BlogArticleTemplateProps> = ({
   onCopyLink,
 }) => {
   const [copied, setCopied] = useState(false);
+  const { availableExams } = useApp();
 
   const examLabel =
     post.targetExam === 'all'
       ? 'All Exams'
-      : EXAMS_LIST.find(e => e.id === post.targetExam)?.shortName || post.targetExam;
+      : availableExams.find(e => e.id === post.targetExam)?.shortName || post.targetExam;
 
   const preset = getBannerPreset(post.coverBanner);
   const safeCoverImg = isSafeImageBannerUrl(post.coverBanner);

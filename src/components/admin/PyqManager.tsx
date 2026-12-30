@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { CustomClassLevel, ExamType, ManagedSubject, PyqQuestion } from '../../types';
-import { EXAMS_LIST } from '../../data/mockData';
+import { useApp } from '../../context/AppContext';
 import {
   adminBulkUploadPyqs,
   adminDeletePyq,
@@ -110,12 +110,13 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
     }
     return out;
   }, [customClasses]);
+  const { availableExams: catalogExams } = useApp();
   const availableExams = useMemo(
     () =>
       allowedExamIds && allowedExamIds.length > 0
-        ? EXAMS_LIST.filter(ex => allowedExamIds.includes(ex.id))
-        : EXAMS_LIST,
-    [allowedExamIds]
+        ? catalogExams.filter(ex => allowedExamIds.includes(ex.id))
+        : catalogExams,
+    [allowedExamIds, catalogExams]
   );
 
   const subjectChoices = useMemo(() => {
@@ -648,7 +649,7 @@ export const PyqManager: React.FC<PyqManagerProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((item, idx) => {
-                  const examLabel = EXAMS_LIST.find(e => e.id === item.examId)?.shortName || item.examId;
+                  const examLabel = catalogExams.find(e => e.id === item.examId)?.shortName || item.examId;
                   const code = getQuestionDisplayCode(item, idx + 1);
                   const isDpp = item.setKind === 'dpp';
                   return (
